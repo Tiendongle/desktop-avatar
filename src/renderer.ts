@@ -383,6 +383,7 @@ async function bootstrap(): Promise<void> {
     controller.setDisplayHeight(next.displayHeight);
     sceneRenderer.setEnvironmentVisible(next.showEnvironment);
     sceneRenderer.setWaterAnimated(next.animatedWater);
+    sceneRenderer.setLighting(next.lightingPreset, next.lanternLight);
     if (prevEnv !== next.showEnvironment) {
       controller.setTerrain(next.showEnvironment ? sceneRenderer.terrain : flatTerrain);
     }

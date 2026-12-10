@@ -1,4 +1,4 @@
-import type { SceneBundle } from '../engine/types';
+import type { LightingPreset, SceneBundle } from '../engine/types';
 
 export interface PartDef {
   path: string;
@@ -81,6 +81,8 @@ export interface AvatarSettings {
   alwaysOnTop: boolean;
   showEnvironment: boolean;
   animatedWater: boolean;
+  lightingPreset: LightingPreset;
+  lanternLight: boolean;
   clickGroundToWalk: boolean;
 }
 

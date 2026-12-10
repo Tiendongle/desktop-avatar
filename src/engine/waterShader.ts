@@ -1,24 +1,8 @@
 import * as PIXI from 'pixi.js';
 import type { WaterRegionDef } from './types';
+import { lightingGLSL, materialResources, sceneQuad, sceneVertex } from './sceneLighting';
 
-const WATER_VERTEX_GLSL = `#version 300 es
-in vec2 aPosition;
-in vec2 aUV;
-
-out vec2 vUV;
-
-uniform mat3 uProjectionMatrix;
-uniform mat3 uWorldTransformMatrix;
-uniform mat3 uTransformMatrix;
-
-void main(void) {
-  vUV = aUV;
-  mat3 mvp = uProjectionMatrix * uWorldTransformMatrix * uTransformMatrix;
-  gl_Position = vec4((mvp * vec3(aPosition, 1.0)).xy, 0.0, 1.0);
-}
-`;
-
-const WATER_FRAGMENT_GLSL = `#version 300 es
+const waterFragment = (lit: boolean) => `#version 300 es
 precision highp float;
 precision highp int;
 
@@ -34,17 +18,18 @@ uniform float uDistortion;
 uniform float uBankInfluence;
 uniform float uWaveSpacing;
 uniform float uReflection;
+${lit ? lightingGLSL : ''}
 
 // The V0.18 sampler treats integer positions as texel centers and wraps both neighbors.
-vec3 sampleWater(vec2 position, ivec2 size) {
+vec3 sampleWater(highp sampler2D source, vec2 position, ivec2 size) {
   vec2 wrapped = mod(position, vec2(size));
   ivec2 base = ivec2(wrapped);
   ivec2 next = (base + 1) % size;
   vec2 weight = fract(wrapped);
-  vec3 top = mix(texelFetch(uWaterTex, base, 0).rgb,
-                 texelFetch(uWaterTex, ivec2(next.x, base.y), 0).rgb, weight.x);
-  vec3 bottom = mix(texelFetch(uWaterTex, ivec2(base.x, next.y), 0).rgb,
-                    texelFetch(uWaterTex, next, 0).rgb, weight.x);
+  vec3 top = mix(texelFetch(source, base, 0).rgb,
+                 texelFetch(source, ivec2(next.x, base.y), 0).rgb, weight.x);
+  vec3 bottom = mix(texelFetch(source, ivec2(base.x, next.y), 0).rgb,
+                    texelFetch(source, next, 0).rgb, weight.x);
   return mix(top, bottom, weight.y);
 }
 
@@ -89,11 +74,14 @@ void main(void) {
   );
   float shimmer = pow(shimmerRaw, 5.0) * uReflection * (22.0 / 255.0);
 
-  vec3 detail = sampleWater(vec2(u, v), waterSize);
-  vec3 smoothed = (sampleWater(vec2(u, v - 12.0), waterSize) + 2.0 * detail
-    + sampleWater(vec2(u, v + 12.0), waterSize)) * 0.25;
+  vec3 detail = sampleWater(uWaterTex, vec2(u, v), waterSize);
+  vec3 smoothed = (sampleWater(uWaterTex, vec2(u, v - 12.0), waterSize) + 2.0 * detail
+    + sampleWater(uWaterTex, vec2(u, v + 12.0), waterSize)) * 0.25;
   float blend = uWaveSpacing * (1.0 - gate) * 0.92;
   vec3 rgb = clamp(mix(detail, smoothed, blend) + shimmer * calm * vec3(0.85, 1.0, 1.05), 0.0, 1.0);
+  ${lit ? `if (uRelief > 0.0) {
+    rgb = clamp(rgb * lightingFactor(sampleWater(uNormal, vec2(u, v), waterSize)), 0.0, 1.0);
+  }` : ''}
 
   // Premultiplied alpha output for PixiJS v8 WebGL pipeline
   finalColor = vec4(rgb * alpha, alpha);
@@ -116,7 +104,8 @@ export class WaterSurface {
   private clock = 0;
   private animated: boolean;
 
-  constructor(def: WaterRegionDef, waterBitmap: ImageBitmap, maskBitmap: ImageBitmap) {
+  constructor(def: WaterRegionDef, waterBitmap: ImageBitmap, maskBitmap: ImageBitmap,
+    material?: ReturnType<typeof materialResources>) {
     this.def = def;
     this.animated = def.animated;
 
@@ -131,20 +120,7 @@ export class WaterSurface {
     const maskBankSource = WaterSurface.buildMaskBankSource(def, maskBitmap);
 
     const { x, y, width, height } = def.roi;
-    const positions = new Float32Array([
-      x, y,
-      x + width, y,
-      x + width, y + height,
-      x, y + height,
-    ]);
-    const uvs = new Float32Array([
-      0, 0,
-      1, 0,
-      1, 1,
-      0, 1,
-    ]);
-    const indices = new Uint32Array([0, 1, 2, 0, 2, 3]);
-    const geometry = new PIXI.MeshGeometry({ positions, uvs, indices });
+    const geometry = sceneQuad(x, y, width, height);
 
     this.uniforms = new PIXI.UniformGroup({
       uMotionTime: { value: 0, type: 'f32' },
@@ -157,13 +133,14 @@ export class WaterSurface {
 
     const shader = PIXI.Shader.from({
       gl: {
-        vertex: WATER_VERTEX_GLSL,
-        fragment: WATER_FRAGMENT_GLSL,
+        vertex: sceneVertex,
+        fragment: waterFragment(!!material),
       },
       resources: {
         uWaterTex: waterSource,
         uMaskBankTex: maskBankSource,
         waterUniforms: this.uniforms,
+        ...material,
       },
     });
 

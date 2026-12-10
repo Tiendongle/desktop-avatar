@@ -11,18 +11,66 @@
     {
       "id": "base",
       "path": "layers/base.png",
+      "material": { "normalPath": "materials/banks-normal.png", "response": 0.65, "ySign": 1 },
       "plane": "background",
       "zIndex": 10
     },
     {
+      "id": "tree",
+      "path": "materials/tree.png",
+      "material": { "normalPath": "materials/tree-normal.png", "response": 0.65, "ySign": 1 },
+      "plane": "background",
+      "zIndex": 15,
+      "offsetX": 110,
+      "offsetY": 16,
+      "width": 61,
+      "height": 72
+    },
+    {
+      "id": "bush",
+      "path": "materials/bush.png",
+      "material": { "normalPath": "materials/bush-normal.png", "response": 0.65, "ySign": 1 },
+      "plane": "background",
+      "zIndex": 15,
+      "offsetX": 316,
+      "offsetY": 44,
+      "width": 58,
+      "height": 31
+    },
+    {
+      "id": "bench",
+      "path": "materials/bench.png",
+      "material": { "normalPath": "materials/bench-normal.png", "response": 0.65, "ySign": 1 },
+      "plane": "background",
+      "zIndex": 15,
+      "offsetX": 872,
+      "offsetY": 68,
+      "width": 55,
+      "height": 35
+    },
+    {
+      "id": "lantern",
+      "path": "materials/lantern.png",
+      "material": { "normalPath": "materials/lantern-normal.png", "response": 0.65, "ySign": 1 },
+      "plane": "background",
+      "zIndex": 15,
+      "offsetX": 987,
+      "offsetY": 59,
+      "width": 26,
+      "height": 44,
+      "localLight": { "offsetX": 13, "offsetY": 18, "radius": 110 }
+    },
+    {
       "id": "rear_railing",
       "path": "layers/rear_railing.png",
+      "material": { "normalPath": "materials/rear-normal.png", "response": 0.65, "ySign": -1 },
       "plane": "midground_back",
       "zIndex": 20
     },
     {
       "id": "bridge_deck",
       "path": "layers/bridge_deck.png",
+      "material": { "normalPath": "materials/deck-normal.png", "response": 0.45, "ySign": -1 },
       "plane": "midground_back",
       "zIndex": 30,
       "deckLandingSeat": {
@@ -34,6 +82,7 @@
     {
       "id": "front_railing",
       "path": "layers/front_railing.png",
+      "material": { "normalPath": "materials/front-normal.png", "response": 0.65, "ySign": -1 },
       "plane": "foreground",
       "zIndex": 10,
       "offsetY": -8
@@ -41,6 +90,7 @@
     {
       "id": "foreground",
       "path": "layers/foreground.png",
+      "material": { "normalPath": "materials/foreground-normal.png", "response": 0.65, "ySign": 1 },
       "plane": "foreground",
       "zIndex": 20
     }
@@ -51,6 +101,7 @@
       "plane": "background",
       "zIndex": 5,
       "texturePath": "layers/water_tex.png",
+      "material": { "normalPath": "materials/water-normal.png", "response": 0.65, "ySign": 1, "xyStrength": 0.8 },
       "maskPath": "layers/water_mask.png",
       "roi": {
         "x": 500,

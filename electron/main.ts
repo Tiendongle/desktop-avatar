@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, Tray } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { SceneManifest } from '../src/engine/types';
+import { sceneAssetPaths, type SceneManifest } from '../src/engine/types';
 import type { AvatarSettings, CaptureMode, RigManifest, WindowMetrics } from '../src/rig/types';
 
 const STRIP_HEIGHT = 280;
@@ -21,6 +21,8 @@ const settings: AvatarSettings = {
   alwaysOnTop: true,
   showEnvironment: true,
   animatedWater: true,
+  lightingPreset: 'Off',
+  lanternLight: false,
   clickGroundToWalk: false,
 };
 
@@ -133,6 +135,28 @@ function buildContextMenu(): Menu {
           checked: settings.showEnvironment,
           click: (item) => {
             settings.showEnvironment = item.checked;
+            broadcastSettings();
+          },
+        },
+        {
+          label: 'Lighting',
+          submenu: (['Off', 'Day', 'Dusk', 'Night'] as const).map(preset => ({
+            label: preset,
+            type: 'radio' as const,
+            checked: settings.lightingPreset === preset,
+            click: () => {
+              settings.lightingPreset = preset;
+              broadcastSettings();
+            },
+          })),
+        },
+        {
+          label: 'Lantern Light',
+          type: 'checkbox',
+          enabled: settings.lightingPreset !== 'Off',
+          checked: settings.lanternLight,
+          click: item => {
+            settings.lanternLight = item.checked;
             broadcastSettings();
           },
         },
@@ -305,11 +329,7 @@ function registerIpc(): void {
       }
       assetBuffers[relPath] = new Uint8Array(fs.readFileSync(resolved));
     };
-    for (const layer of manifest.layers) addAsset(layer.path);
-    for (const water of manifest.waterRegions) {
-      addAsset(water.texturePath);
-      addAsset(water.maskPath);
-    }
+    for (const assetPath of sceneAssetPaths(manifest)) addAsset(assetPath);
     return { manifest, assetBuffers };
   });
 

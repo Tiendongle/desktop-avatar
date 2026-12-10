@@ -43962,6 +43962,7 @@ ${parts.join("\n")}
   init_Shader();
   init_UniformGroup();
   init_BufferImageSource();
+  init_ImageSource();
   init_Texture();
   init_textureFrom();
   init_Container();
@@ -44114,24 +44115,136 @@ ${parts.join("\n")}
     }
   };
 
-  // src/engine/waterShader.ts
-  var WATER_VERTEX_GLSL = `#version 300 es
+  // src/engine/types.ts
+  function sceneAssetPaths(manifest) {
+    const paths = /* @__PURE__ */ new Set();
+    for (const layer of manifest.layers) {
+      paths.add(layer.path);
+      if (layer.material) paths.add(layer.material.normalPath);
+    }
+    for (const water of manifest.waterRegions) {
+      paths.add(water.texturePath);
+      paths.add(water.maskPath);
+      if (water.material) paths.add(water.material.normalPath);
+    }
+    return paths;
+  }
+
+  // src/engine/sceneLighting.ts
+  var presets = {
+    Off: { tint: [1, 1, 1], power: 0 },
+    Day: { tint: [1, 1, 1], power: 0.08 },
+    Dusk: { tint: [1, 0.83, 0.68], power: 0.4 },
+    Night: { tint: [0.55, 0.68, 0.9], power: 0.8 }
+  };
+  var SceneLighting = class {
+    uniforms = new UniformGroup({
+      uTint: { value: new Float32Array([1, 1, 1]), type: "vec3<f32>" },
+      uDirection: { value: new Float32Array([-0.7, -0.7, 0.8]), type: "vec3<f32>" },
+      uRelief: { value: 0, type: "f32" },
+      // Emitter x, y and radius in canonical scene pixels.
+      uEmitter: { value: new Float32Array(3), type: "vec3<f32>" },
+      uLocalPower: { value: 0, type: "f32" }
+    });
+    constructor(manifest) {
+      const layer = manifest.layers.find((layer2) => layer2.localLight);
+      if (layer?.localLight) {
+        const light = layer.localLight;
+        this.uniforms.uniforms.uEmitter.set([
+          (layer.offsetX ?? 0) + light.offsetX,
+          (layer.offsetY ?? 0) + light.offsetY,
+          light.radius
+        ]);
+      }
+    }
+    setPreset(preset, lantern) {
+      const u = this.uniforms.uniforms;
+      u.uTint.set(presets[preset].tint);
+      u.uRelief = preset === "Off" ? 0 : 0.85;
+      u.uLocalPower = lantern && u.uEmitter[2] > 0 ? presets[preset].power : 0;
+    }
+  };
+  function materialResources(material, normal, lighting) {
+    return {
+      uNormal: new ImageSource({ resource: normal, alphaMode: "no-premultiply-alpha" }),
+      sceneLighting: lighting.uniforms,
+      materialUniforms: new UniformGroup({
+        uNormalScale: { value: new Float32Array([
+          material.xyStrength ?? 1,
+          (material.xyStrength ?? 1) * material.ySign
+        ]), type: "vec2<f32>" },
+        uResponse: { value: material.response, type: "f32" }
+      })
+    };
+  }
+  var lightingGLSL = `
+uniform highp sampler2D uNormal;
+uniform vec2 uNormalScale;
+uniform float uResponse, uRelief, uLocalPower;
+uniform vec3 uDirection, uTint, uEmitter;
+in vec2 vScene;
+
+vec3 lightingFactor(vec3 encoded) {
+  vec3 n = encoded * 2.0 - 1.0;
+  n = normalize(vec3(n.xy * uNormalScale, n.z));
+  float relief = 1.0 + uRelief * uResponse * (max(0.0, dot(n, normalize(uDirection))) - 0.55);
+  float falloff = max(0.0, 1.0 - distance(vScene, uEmitter.xy) / max(uEmitter.z, 0.001));
+  return relief * uTint + falloff * falloff * uLocalPower * vec3(1.0, 0.65, 0.28);
+}
+`;
+  var sceneVertex = `#version 300 es
 in vec2 aPosition;
 in vec2 aUV;
-
 out vec2 vUV;
-
+out vec2 vScene;
 uniform mat3 uProjectionMatrix;
 uniform mat3 uWorldTransformMatrix;
 uniform mat3 uTransformMatrix;
-
-void main(void) {
+void main() {
   vUV = aUV;
+  vScene = aPosition;
   mat3 mvp = uProjectionMatrix * uWorldTransformMatrix * uTransformMatrix;
   gl_Position = vec4((mvp * vec3(aPosition, 1.0)).xy, 0.0, 1.0);
 }
 `;
-  var WATER_FRAGMENT_GLSL = `#version 300 es
+  function sceneQuad(x2, y2, width, height) {
+    return new MeshGeometry({
+      positions: new Float32Array([x2, y2, x2 + width, y2, x2 + width, y2 + height, x2, y2 + height]),
+      uvs: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3])
+    });
+  }
+  function litLayer(layer, texture, resources) {
+    const shader = Shader.from({
+      gl: {
+        vertex: sceneVertex,
+        fragment: `#version 300 es
+        precision highp float;
+        in vec2 vUV;
+        uniform highp sampler2D uDiffuse;
+        out vec4 finalColor;
+        ${lightingGLSL}
+        void main() {
+          vec4 diffuse = texture(uDiffuse, vUV);
+          vec3 rgb = diffuse.rgb;
+          if (uRelief > 0.0) rgb *= lightingFactor(texture(uNormal, vUV).rgb);
+          // Pixi uploads premultiplied diffuse pixels. Keep the result within that alpha.
+          finalColor = vec4(clamp(rgb, vec3(0.0), vec3(diffuse.a)), diffuse.a);
+        }`
+      },
+      resources: { uDiffuse: texture.source, ...resources }
+    });
+    const geometry = sceneQuad(
+      layer.offsetX ?? 0,
+      layer.offsetY ?? 0,
+      layer.width ?? texture.width,
+      layer.height ?? texture.height
+    );
+    return new Mesh({ geometry, shader });
+  }
+
+  // src/engine/waterShader.ts
+  var waterFragment = (lit) => `#version 300 es
 precision highp float;
 precision highp int;
 
@@ -44147,17 +44260,18 @@ uniform float uDistortion;
 uniform float uBankInfluence;
 uniform float uWaveSpacing;
 uniform float uReflection;
+${lit ? lightingGLSL : ""}
 
 // The V0.18 sampler treats integer positions as texel centers and wraps both neighbors.
-vec3 sampleWater(vec2 position, ivec2 size) {
+vec3 sampleWater(highp sampler2D source, vec2 position, ivec2 size) {
   vec2 wrapped = mod(position, vec2(size));
   ivec2 base = ivec2(wrapped);
   ivec2 next = (base + 1) % size;
   vec2 weight = fract(wrapped);
-  vec3 top = mix(texelFetch(uWaterTex, base, 0).rgb,
-                 texelFetch(uWaterTex, ivec2(next.x, base.y), 0).rgb, weight.x);
-  vec3 bottom = mix(texelFetch(uWaterTex, ivec2(base.x, next.y), 0).rgb,
-                    texelFetch(uWaterTex, next, 0).rgb, weight.x);
+  vec3 top = mix(texelFetch(source, base, 0).rgb,
+                 texelFetch(source, ivec2(next.x, base.y), 0).rgb, weight.x);
+  vec3 bottom = mix(texelFetch(source, ivec2(base.x, next.y), 0).rgb,
+                    texelFetch(source, next, 0).rgb, weight.x);
   return mix(top, bottom, weight.y);
 }
 
@@ -44202,11 +44316,14 @@ void main(void) {
   );
   float shimmer = pow(shimmerRaw, 5.0) * uReflection * (22.0 / 255.0);
 
-  vec3 detail = sampleWater(vec2(u, v), waterSize);
-  vec3 smoothed = (sampleWater(vec2(u, v - 12.0), waterSize) + 2.0 * detail
-    + sampleWater(vec2(u, v + 12.0), waterSize)) * 0.25;
+  vec3 detail = sampleWater(uWaterTex, vec2(u, v), waterSize);
+  vec3 smoothed = (sampleWater(uWaterTex, vec2(u, v - 12.0), waterSize) + 2.0 * detail
+    + sampleWater(uWaterTex, vec2(u, v + 12.0), waterSize)) * 0.25;
   float blend = uWaveSpacing * (1.0 - gate) * 0.92;
   vec3 rgb = clamp(mix(detail, smoothed, blend) + shimmer * calm * vec3(0.85, 1.0, 1.05), 0.0, 1.0);
+  ${lit ? `if (uRelief > 0.0) {
+    rgb = clamp(rgb * lightingFactor(sampleWater(uNormal, vec2(u, v), waterSize)), 0.0, 1.0);
+  }` : ""}
 
   // Premultiplied alpha output for PixiJS v8 WebGL pipeline
   finalColor = vec4(rgb * alpha, alpha);
@@ -44218,7 +44335,7 @@ void main(void) {
     uniforms;
     clock = 0;
     animated;
-    constructor(def, waterBitmap, maskBitmap) {
+    constructor(def, waterBitmap, maskBitmap, material) {
       this.def = def;
       this.animated = def.animated;
       const waterSource = new BufferImageSource({
@@ -44231,28 +44348,7 @@ void main(void) {
       });
       const maskBankSource = _WaterSurface.buildMaskBankSource(def, maskBitmap);
       const { x: x2, y: y2, width, height } = def.roi;
-      const positions = new Float32Array([
-        x2,
-        y2,
-        x2 + width,
-        y2,
-        x2 + width,
-        y2 + height,
-        x2,
-        y2 + height
-      ]);
-      const uvs = new Float32Array([
-        0,
-        0,
-        1,
-        0,
-        1,
-        1,
-        0,
-        1
-      ]);
-      const indices = new Uint32Array([0, 1, 2, 0, 2, 3]);
-      const geometry = new MeshGeometry({ positions, uvs, indices });
+      const geometry = sceneQuad(x2, y2, width, height);
       this.uniforms = new UniformGroup({
         uMotionTime: { value: 0, type: "f32" },
         uWaveTime: { value: 0, type: "f32" },
@@ -44263,13 +44359,14 @@ void main(void) {
       });
       const shader = Shader.from({
         gl: {
-          vertex: WATER_VERTEX_GLSL,
-          fragment: WATER_FRAGMENT_GLSL
+          vertex: sceneVertex,
+          fragment: waterFragment(!!material)
         },
         resources: {
           uWaterTex: waterSource,
           uMaskBankTex: maskBankSource,
-          waterUniforms: this.uniforms
+          waterUniforms: this.uniforms,
+          ...material
         }
       });
       this.mesh = new Mesh({ geometry, shader });
@@ -44335,38 +44432,22 @@ void main(void) {
 
   // src/engine/sceneRenderer.ts
   var MAX_DESKTOP_SCALE = 1.85;
-  async function decodeImageBitmap(bytes, assetPath) {
+  async function decodeImageBitmap(bytes, assetPath, normalMap) {
     if (!bytes) {
       throw new Error(`Missing PNG buffer for scene asset: ${assetPath}`);
     }
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
     const blob = new Blob([copy], { type: "image/png" });
-    const bitmap = await createImageBitmap(blob);
+    const bitmap = await createImageBitmap(blob, normalMap ? { colorSpaceConversion: "none", premultiplyAlpha: "none" } : { premultiplyAlpha: "premultiply" });
     if (bitmap.width <= 0 || bitmap.height <= 0) {
       throw new Error(`Decoded empty bitmap for scene asset: ${assetPath}`);
     }
     return bitmap;
   }
   var SceneRenderer = class _SceneRenderer {
-    root = new Container();
-    backContainer = new Container();
-    actorContainer = new Container();
-    frontContainer = new Container();
-    debugContainer = new Container();
-    manifest;
-    terrain;
-    waterSurfaces = [];
-    debugGraphics = new Graphics();
-    environmentVisible = true;
-    viewport = {
-      offsetX: 0,
-      offsetY: 0,
-      scale: 1,
-      width: 1240,
-      height: 120
-    };
-    constructor(manifest, terrain, backItems, frontItems, waterSurfaces) {
+    constructor(manifest, terrain, backItems, frontItems, waterSurfaces, lighting) {
+      this.lighting = lighting;
       this.manifest = manifest;
       this.terrain = terrain;
       this.waterSurfaces = waterSurfaces;
@@ -44385,21 +44466,41 @@ void main(void) {
       this.root.addChild(this.frontContainer);
       this.root.addChild(this.debugContainer);
     }
+    root = new Container();
+    backContainer = new Container();
+    actorContainer = new Container();
+    frontContainer = new Container();
+    debugContainer = new Container();
+    manifest;
+    terrain;
+    waterSurfaces = [];
+    debugGraphics = new Graphics();
+    environmentVisible = true;
+    viewport = {
+      offsetX: 0,
+      offsetY: 0,
+      scale: 1,
+      width: 1240,
+      height: 120
+    };
     static async load(bundle) {
       const { manifest, assetBuffers } = bundle;
-      const uniquePaths = /* @__PURE__ */ new Set();
-      for (const layer of manifest.layers) uniquePaths.add(layer.path);
-      for (const water of manifest.waterRegions) {
-        uniquePaths.add(water.texturePath);
-        uniquePaths.add(water.maskPath);
-      }
+      const normalPaths = new Set([...manifest.layers, ...manifest.waterRegions].map((item) => item.material?.normalPath));
+      const lighting = new SceneLighting(manifest);
       const decoded = await Promise.all(
-        [...uniquePaths].map(async (assetPath) => {
-          const bitmap = await decodeImageBitmap(assetBuffers[assetPath], assetPath);
+        [...sceneAssetPaths(manifest)].map(async (assetPath) => {
+          const bitmap = await decodeImageBitmap(assetBuffers[assetPath], assetPath, normalPaths.has(assetPath));
           return [assetPath, bitmap];
         })
       );
       const bitmaps = new Map(decoded);
+      const loadMaterial = (material, diffuse) => {
+        const normal = bitmaps.get(material.normalPath);
+        if (!normal || normal.width !== diffuse.width || normal.height !== diffuse.height) {
+          throw new Error(`Normal map must match diffuse dimensions: ${material.normalPath}`);
+        }
+        return materialResources(material, normal, lighting);
+      };
       const planeRank = (plane) => {
         if (plane === "background") return 0;
         if (plane === "midground_back") return 1e3;
@@ -44414,7 +44515,8 @@ void main(void) {
         if (!waterBitmap || !maskBitmap) {
           throw new Error(`Missing water textures for region: ${waterDef.id}`);
         }
-        const surface = new WaterSurface(waterDef, waterBitmap, maskBitmap);
+        const material = waterDef.material && loadMaterial(waterDef.material, waterBitmap);
+        const surface = new WaterSurface(waterDef, waterBitmap, maskBitmap, material);
         waterSurfaces.push(surface);
         const target = waterDef.plane === "foreground" ? frontItems : backItems;
         target.push({
@@ -44431,12 +44533,20 @@ void main(void) {
         if (layerDef.deckLandingSeat) {
           landingSeat = layerDef.deckLandingSeat;
         }
-        const sprite = new Sprite(Texture.from(bitmap));
-        sprite.position.set(layerDef.offsetX ?? 0, layerDef.offsetY ?? 0);
+        const texture = Texture.from(bitmap);
+        let display;
+        if (layerDef.material) {
+          display = litLayer(layerDef, texture, loadMaterial(layerDef.material, bitmap));
+        } else {
+          const sprite = new Sprite(texture);
+          sprite.position.set(layerDef.offsetX ?? 0, layerDef.offsetY ?? 0);
+          sprite.setSize(layerDef.width ?? texture.width, layerDef.height ?? texture.height);
+          display = sprite;
+        }
         const target = layerDef.plane === "foreground" ? frontItems : backItems;
         target.push({
           sortKey: planeRank(layerDef.plane) + layerDef.zIndex,
-          display: sprite
+          display
         });
       }
       const terrain = new SceneTerrainProfile(
@@ -44444,7 +44554,7 @@ void main(void) {
         manifest.pointsOfInterest,
         landingSeat
       );
-      return new _SceneRenderer(manifest, terrain, backItems, frontItems, waterSurfaces);
+      return new _SceneRenderer(manifest, terrain, backItems, frontItems, waterSurfaces, lighting);
     }
     resize(canvasWidth, canvasHeight) {
       const canonicalW = this.manifest.canonicalSize.width;
@@ -44501,6 +44611,9 @@ void main(void) {
       for (const water of this.waterSurfaces) {
         water.setAnimated(animated);
       }
+    }
+    setLighting(preset, lantern) {
+      this.lighting.setPreset(preset, lantern);
     }
     setDebugVisible(visible) {
       this.debugContainer.visible = visible;
@@ -45785,6 +45898,7 @@ void main(void) {
       controller.setDisplayHeight(next.displayHeight);
       sceneRenderer.setEnvironmentVisible(next.showEnvironment);
       sceneRenderer.setWaterAnimated(next.animatedWater);
+      sceneRenderer.setLighting(next.lightingPreset, next.lanternLight);
       if (prevEnv !== next.showEnvironment) {
         controller.setTerrain(next.showEnvironment ? sceneRenderer.terrain : flatTerrain);
       }

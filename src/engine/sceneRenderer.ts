@@ -1,18 +1,22 @@
 import * as PIXI from 'pixi.js';
 import { SceneTerrainProfile } from './terrainProfile';
-import type { SceneBundle, SceneManifest, ScenePlane, ViewportTransform } from './types';
+import { sceneAssetPaths, type LightingPreset, type SceneBundle, type SceneManifest,
+  type SceneMaterial, type ScenePlane, type ViewportTransform } from './types';
+import { litLayer, materialResources, SceneLighting } from './sceneLighting';
 import { WaterSurface } from './waterShader';
 
 const MAX_DESKTOP_SCALE = 1.85;
 
-async function decodeImageBitmap(bytes: Uint8Array, assetPath: string): Promise<ImageBitmap> {
+async function decodeImageBitmap(bytes: Uint8Array, assetPath: string, normalMap: boolean): Promise<ImageBitmap> {
   if (!bytes) {
     throw new Error(`Missing PNG buffer for scene asset: ${assetPath}`);
   }
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   const blob = new Blob([copy], { type: 'image/png' });
-  const bitmap = await createImageBitmap(blob);
+  const bitmap = await createImageBitmap(blob, normalMap
+    ? { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }
+    : { premultiplyAlpha: 'premultiply' });
   if (bitmap.width <= 0 || bitmap.height <= 0) {
     throw new Error(`Decoded empty bitmap for scene asset: ${assetPath}`);
   }
@@ -46,7 +50,8 @@ export class SceneRenderer {
     terrain: SceneTerrainProfile,
     backItems: Array<{ sortKey: number; display: PIXI.Container }>,
     frontItems: Array<{ sortKey: number; display: PIXI.Container }>,
-    waterSurfaces: WaterSurface[]
+    waterSurfaces: WaterSurface[],
+    private readonly lighting: SceneLighting
   ) {
     this.manifest = manifest;
     this.terrain = terrain;
@@ -75,21 +80,25 @@ export class SceneRenderer {
   public static async load(bundle: SceneBundle): Promise<SceneRenderer> {
     const { manifest, assetBuffers } = bundle;
 
-    const uniquePaths = new Set<string>();
-    for (const layer of manifest.layers) uniquePaths.add(layer.path);
-    for (const water of manifest.waterRegions) {
-      uniquePaths.add(water.texturePath);
-      uniquePaths.add(water.maskPath);
-    }
+    const normalPaths = new Set([...manifest.layers, ...manifest.waterRegions]
+      .map(item => item.material?.normalPath));
+    const lighting = new SceneLighting(manifest);
 
     const decoded = await Promise.all(
-      [...uniquePaths].map(async (assetPath) => {
-        const bitmap = await decodeImageBitmap(assetBuffers[assetPath], assetPath);
+      [...sceneAssetPaths(manifest)].map(async (assetPath) => {
+        const bitmap = await decodeImageBitmap(assetBuffers[assetPath], assetPath, normalPaths.has(assetPath));
         return [assetPath, bitmap] as const;
       })
     );
 
     const bitmaps = new Map<string, ImageBitmap>(decoded);
+    const loadMaterial = (material: SceneMaterial, diffuse: ImageBitmap) => {
+      const normal = bitmaps.get(material.normalPath);
+      if (!normal || normal.width !== diffuse.width || normal.height !== diffuse.height) {
+        throw new Error(`Normal map must match diffuse dimensions: ${material.normalPath}`);
+      }
+      return materialResources(material, normal, lighting);
+    };
 
     const planeRank = (plane: ScenePlane): number => {
       if (plane === 'background') return 0;
@@ -107,7 +116,8 @@ export class SceneRenderer {
       if (!waterBitmap || !maskBitmap) {
         throw new Error(`Missing water textures for region: ${waterDef.id}`);
       }
-      const surface = new WaterSurface(waterDef, waterBitmap, maskBitmap);
+      const material = waterDef.material && loadMaterial(waterDef.material, waterBitmap);
+      const surface = new WaterSurface(waterDef, waterBitmap, maskBitmap, material);
       waterSurfaces.push(surface);
       const target = waterDef.plane === 'foreground' ? frontItems : backItems;
       target.push({
@@ -125,12 +135,20 @@ export class SceneRenderer {
       if (layerDef.deckLandingSeat) {
         landingSeat = layerDef.deckLandingSeat;
       }
-      const sprite = new PIXI.Sprite(PIXI.Texture.from(bitmap));
-      sprite.position.set(layerDef.offsetX ?? 0, layerDef.offsetY ?? 0);
+      const texture = PIXI.Texture.from(bitmap);
+      let display: PIXI.Container;
+      if (layerDef.material) {
+        display = litLayer(layerDef, texture, loadMaterial(layerDef.material, bitmap));
+      } else {
+        const sprite = new PIXI.Sprite(texture);
+        sprite.position.set(layerDef.offsetX ?? 0, layerDef.offsetY ?? 0);
+        sprite.setSize(layerDef.width ?? texture.width, layerDef.height ?? texture.height);
+        display = sprite;
+      }
       const target = layerDef.plane === 'foreground' ? frontItems : backItems;
       target.push({
         sortKey: planeRank(layerDef.plane) + layerDef.zIndex,
-        display: sprite,
+        display,
       });
     }
 
@@ -140,7 +158,7 @@ export class SceneRenderer {
       landingSeat
     );
 
-    return new SceneRenderer(manifest, terrain, backItems, frontItems, waterSurfaces);
+    return new SceneRenderer(manifest, terrain, backItems, frontItems, waterSurfaces, lighting);
   }
 
   public resize(canvasWidth: number, canvasHeight: number): ViewportTransform {
@@ -209,6 +227,10 @@ export class SceneRenderer {
     for (const water of this.waterSurfaces) {
       water.setAnimated(animated);
     }
+  }
+
+  public setLighting(preset: LightingPreset, lantern: boolean): void {
+    this.lighting.setPreset(preset, lantern);
   }
 
   public setDebugVisible(visible: boolean): void {

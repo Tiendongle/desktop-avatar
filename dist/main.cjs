@@ -26,6 +26,23 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 var import_electron = require("electron");
 var import_node_fs = __toESM(require("node:fs"));
 var import_node_path = __toESM(require("node:path"));
+
+// src/engine/types.ts
+function sceneAssetPaths(manifest) {
+  const paths = /* @__PURE__ */ new Set();
+  for (const layer of manifest.layers) {
+    paths.add(layer.path);
+    if (layer.material) paths.add(layer.material.normalPath);
+  }
+  for (const water of manifest.waterRegions) {
+    paths.add(water.texturePath);
+    paths.add(water.maskPath);
+    if (water.material) paths.add(water.material.normalPath);
+  }
+  return paths;
+}
+
+// electron/main.ts
 var STRIP_HEIGHT = 280;
 var captureStripPath = process.env.AVATAR_CAPTURE_STRIP || "";
 var captureScenePath = process.env.AVATAR_CAPTURE_SCENE || "";
@@ -38,6 +55,8 @@ var settings = {
   alwaysOnTop: true,
   showEnvironment: true,
   animatedWater: true,
+  lightingPreset: "Off",
+  lanternLight: false,
   clickGroundToWalk: false
 };
 var win = null;
@@ -142,6 +161,28 @@ function buildContextMenu() {
           checked: settings.showEnvironment,
           click: (item) => {
             settings.showEnvironment = item.checked;
+            broadcastSettings();
+          }
+        },
+        {
+          label: "Lighting",
+          submenu: ["Off", "Day", "Dusk", "Night"].map((preset) => ({
+            label: preset,
+            type: "radio",
+            checked: settings.lightingPreset === preset,
+            click: () => {
+              settings.lightingPreset = preset;
+              broadcastSettings();
+            }
+          }))
+        },
+        {
+          label: "Lantern Light",
+          type: "checkbox",
+          enabled: settings.lightingPreset !== "Off",
+          checked: settings.lanternLight,
+          click: (item) => {
+            settings.lanternLight = item.checked;
             broadcastSettings();
           }
         },
@@ -301,11 +342,7 @@ function registerIpc() {
       }
       assetBuffers[relPath] = new Uint8Array(import_node_fs.default.readFileSync(resolved));
     };
-    for (const layer of manifest.layers) addAsset(layer.path);
-    for (const water of manifest.waterRegions) {
-      addAsset(water.texturePath);
-      addAsset(water.maskPath);
-    }
+    for (const assetPath of sceneAssetPaths(manifest)) addAsset(assetPath);
     return { manifest, assetBuffers };
   });
   import_electron.ipcMain.on("avatar:ready", () => {
