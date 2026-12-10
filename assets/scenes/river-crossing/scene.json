@@ -18,7 +18,7 @@
     {
       "id": "tree",
       "path": "materials/tree.png",
-      "material": { "normalPath": "materials/tree-normal.png", "response": 0.65, "ySign": 1 },
+      "material": { "normalPath": "materials/tree-normal.png", "response": 0.65, "ySign": -1 },
       "plane": "background",
       "zIndex": 15,
       "offsetX": 110,
@@ -29,7 +29,7 @@
     {
       "id": "bush",
       "path": "materials/bush.png",
-      "material": { "normalPath": "materials/bush-normal.png", "response": 0.65, "ySign": 1 },
+      "material": { "normalPath": "materials/bush-normal.png", "response": 0.65, "ySign": -1 },
       "plane": "background",
       "zIndex": 15,
       "offsetX": 316,

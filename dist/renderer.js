@@ -44137,10 +44137,11 @@ ${parts.join("\n")}
     Dusk: { tint: [1, 0.83, 0.68], power: 0.4 },
     Night: { tint: [0.55, 0.68, 0.9], power: 0.8 }
   };
+  var fixedDirection = [-0.7, -0.7, 0.8];
   var SceneLighting = class {
     uniforms = new UniformGroup({
       uTint: { value: new Float32Array([1, 1, 1]), type: "vec3<f32>" },
-      uDirection: { value: new Float32Array([-0.7, -0.7, 0.8]), type: "vec3<f32>" },
+      uDirection: { value: new Float32Array(fixedDirection), type: "vec3<f32>" },
       uRelief: { value: 0, type: "f32" },
       // Emitter x, y and radius in canonical scene pixels.
       uEmitter: { value: new Float32Array(3), type: "vec3<f32>" },
@@ -44162,6 +44163,11 @@ ${parts.join("\n")}
       u.uTint.set(presets[preset].tint);
       u.uRelief = preset === "Off" ? 0 : 0.85;
       u.uLocalPower = lantern && u.uEmitter[2] > 0 ? presets[preset].power : 0;
+    }
+    setDirection(x2 = fixedDirection[0], y2 = fixedDirection[1]) {
+      const direction = this.uniforms.uniforms.uDirection;
+      direction[0] = x2;
+      direction[1] = y2;
     }
   };
   function materialResources(material, normal, lighting) {
@@ -44614,6 +44620,9 @@ void main(void) {
     }
     setLighting(preset, lantern) {
       this.lighting.setPreset(preset, lantern);
+    }
+    setLightDirection(x2, y2) {
+      this.lighting.setDirection(x2, y2);
     }
     setDebugVisible(visible) {
       this.debugContainer.visible = visible;
@@ -45899,6 +45908,7 @@ void main(void) {
       sceneRenderer.setEnvironmentVisible(next.showEnvironment);
       sceneRenderer.setWaterAnimated(next.animatedWater);
       sceneRenderer.setLighting(next.lightingPreset, next.lanternLight);
+      if (!next.lightFollowsMouse) sceneRenderer.setLightDirection();
       if (prevEnv !== next.showEnvironment) {
         controller.setTerrain(next.showEnvironment ? sceneRenderer.terrain : flatTerrain);
       }
@@ -45922,6 +45932,9 @@ void main(void) {
     }
     window.avatarAPI.onSettingsChange(applySettings);
     window.avatarAPI.onWindowMetrics(applyMetrics);
+    window.avatarAPI.onLightDirection((x2, y2) => {
+      if (currentSettings.lightFollowsMouse) sceneRenderer.setLightDirection(x2, y2);
+    });
     let isIgnoringMouse = true;
     window.avatarAPI.setIgnoreMouseEvents(true);
     const setMouseIgnored = (ignore) => {

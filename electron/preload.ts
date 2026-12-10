@@ -32,6 +32,11 @@ const api: AvatarAPI = {
     ipcRenderer.on('avatar:metrics', listener);
     return () => ipcRenderer.removeListener('avatar:metrics', listener);
   },
+  onLightDirection: cb => {
+    const listener = (_event: Electron.IpcRendererEvent, x: number, y: number) => cb(x, y);
+    ipcRenderer.on('avatar:light-direction', listener);
+    return () => ipcRenderer.removeListener('avatar:light-direction', listener);
+  },
 };
 
 contextBridge.exposeInMainWorld('avatarAPI', api);

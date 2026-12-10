@@ -21,13 +21,38 @@ const settings: AvatarSettings = {
   alwaysOnTop: true,
   showEnvironment: true,
   animatedWater: true,
-  lightingPreset: 'Off',
+  lightingPreset: 'Day',
+  lightFollowsMouse: false,
   lanternLight: false,
   clickGroundToWalk: false,
 };
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
+let lightTimer: ReturnType<typeof setInterval> | undefined;
+
+function syncMouseLight(): void {
+  clearInterval(lightTimer);
+  const target = win;
+  if (!target || target.isDestroyed() || captureOutputPath || !settings.lightFollowsMouse ||
+      !settings.showEnvironment || settings.lightingPreset === 'Off') return;
+
+  let lastX: number;
+  let lastY: number;
+  const update = () => {
+    // Electron returns both coordinates in desktop DIPs, even for a click-through window.
+    const point = screen.getCursorScreenPoint();
+    const area = screen.getDisplayNearestPoint(point).workArea;
+    const x = Math.max(-1, Math.min(1, 2 * (point.x - area.x) / area.width - 1));
+    const y = Math.max(-1, Math.min(1, 2 * (point.y - area.y) / area.height - 1));
+    if (lastX === x && lastY === y) return;
+    lastX = x;
+    lastY = y;
+    target.webContents.send('avatar:light-direction', x, y);
+  };
+  update();
+  lightTimer = setInterval(update, 1000 / 30);
+}
 
 function getRigDir(): string {
   return path.join(app.getAppPath(), 'assets', 'rig');
@@ -64,6 +89,7 @@ function broadcastSettings(): void {
   if (win && !win.isDestroyed()) {
     win.webContents.send('avatar:settings', { ...settings });
   }
+  syncMouseLight();
   refreshTrayMenu();
 }
 
@@ -73,6 +99,7 @@ function repositionOverlay(): void {
   win.setBounds(bounds);
   const metrics: WindowMetrics = { width: bounds.width, height: bounds.height };
   win.webContents.send('avatar:metrics', metrics);
+  syncMouseLight();
 }
 
 function buildContextMenu(): Menu {
@@ -149,6 +176,16 @@ function buildContextMenu(): Menu {
               broadcastSettings();
             },
           })),
+        },
+        {
+          label: 'Light Follows Mouse',
+          type: 'checkbox',
+          enabled: settings.showEnvironment && settings.lightingPreset !== 'Off',
+          checked: settings.lightFollowsMouse,
+          click: item => {
+            settings.lightFollowsMouse = item.checked;
+            broadcastSettings();
+          },
         },
         {
           label: 'Lantern Light',
@@ -258,6 +295,7 @@ function createOverlayWindow(): void {
   }
   applyAlwaysOnTop(win, settings.alwaysOnTop);
   win.setIgnoreMouseEvents(true, { forward: true });
+  win.on('closed', () => clearInterval(lightTimer));
 
   win.webContents.on('console-message', (_event, level, message, line, sourceId) => {
     const prefix = `[renderer:${level}]`;
@@ -335,6 +373,8 @@ function registerIpc(): void {
 
   ipcMain.on('avatar:ready', () => {
     console.log('[desktop-avatar] Renderer ready');
+    if (win && !win.isDestroyed()) win.webContents.send('avatar:settings', { ...settings });
+    syncMouseLight();
     if (process.env.AVATAR_SMOKE_TEST === '1') {
       setTimeout(() => {
         app.exit(0);

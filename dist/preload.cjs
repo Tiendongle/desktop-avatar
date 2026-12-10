@@ -31,6 +31,11 @@ var api = {
     };
     import_electron.ipcRenderer.on("avatar:metrics", listener);
     return () => import_electron.ipcRenderer.removeListener("avatar:metrics", listener);
+  },
+  onLightDirection: (cb) => {
+    const listener = (_event, x, y) => cb(x, y);
+    import_electron.ipcRenderer.on("avatar:light-direction", listener);
+    return () => import_electron.ipcRenderer.removeListener("avatar:light-direction", listener);
   }
 };
 import_electron.contextBridge.exposeInMainWorld("avatarAPI", api);

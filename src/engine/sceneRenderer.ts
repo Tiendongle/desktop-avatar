@@ -233,6 +233,10 @@ export class SceneRenderer {
     this.lighting.setPreset(preset, lantern);
   }
 
+  public setLightDirection(x?: number, y?: number): void {
+    this.lighting.setDirection(x, y);
+  }
+
   public setDebugVisible(visible: boolean): void {
     this.debugContainer.visible = visible;
     if (visible && this.environmentVisible) {

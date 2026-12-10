@@ -55,12 +55,33 @@ var settings = {
   alwaysOnTop: true,
   showEnvironment: true,
   animatedWater: true,
-  lightingPreset: "Off",
+  lightingPreset: "Day",
+  lightFollowsMouse: false,
   lanternLight: false,
   clickGroundToWalk: false
 };
 var win = null;
 var tray = null;
+var lightTimer;
+function syncMouseLight() {
+  clearInterval(lightTimer);
+  const target = win;
+  if (!target || target.isDestroyed() || captureOutputPath || !settings.lightFollowsMouse || !settings.showEnvironment || settings.lightingPreset === "Off") return;
+  let lastX;
+  let lastY;
+  const update = () => {
+    const point = import_electron.screen.getCursorScreenPoint();
+    const area = import_electron.screen.getDisplayNearestPoint(point).workArea;
+    const x = Math.max(-1, Math.min(1, 2 * (point.x - area.x) / area.width - 1));
+    const y = Math.max(-1, Math.min(1, 2 * (point.y - area.y) / area.height - 1));
+    if (lastX === x && lastY === y) return;
+    lastX = x;
+    lastY = y;
+    target.webContents.send("avatar:light-direction", x, y);
+  };
+  update();
+  lightTimer = setInterval(update, 1e3 / 30);
+}
 function getRigDir() {
   return import_node_path.default.join(import_electron.app.getAppPath(), "assets", "rig");
 }
@@ -92,6 +113,7 @@ function broadcastSettings() {
   if (win && !win.isDestroyed()) {
     win.webContents.send("avatar:settings", { ...settings });
   }
+  syncMouseLight();
   refreshTrayMenu();
 }
 function repositionOverlay() {
@@ -100,6 +122,7 @@ function repositionOverlay() {
   win.setBounds(bounds);
   const metrics = { width: bounds.width, height: bounds.height };
   win.webContents.send("avatar:metrics", metrics);
+  syncMouseLight();
 }
 function buildContextMenu() {
   return import_electron.Menu.buildFromTemplate([
@@ -175,6 +198,16 @@ function buildContextMenu() {
               broadcastSettings();
             }
           }))
+        },
+        {
+          label: "Light Follows Mouse",
+          type: "checkbox",
+          enabled: settings.showEnvironment && settings.lightingPreset !== "Off",
+          checked: settings.lightFollowsMouse,
+          click: (item) => {
+            settings.lightFollowsMouse = item.checked;
+            broadcastSettings();
+          }
         },
         {
           label: "Lantern Light",
@@ -279,6 +312,7 @@ function createOverlayWindow() {
   }
   applyAlwaysOnTop(win, settings.alwaysOnTop);
   win.setIgnoreMouseEvents(true, { forward: true });
+  win.on("closed", () => clearInterval(lightTimer));
   win.webContents.on("console-message", (_event, level, message, line, sourceId) => {
     const prefix = `[renderer:${level}]`;
     const loc = sourceId ? ` (${sourceId}:${line})` : "";
@@ -347,6 +381,8 @@ function registerIpc() {
   });
   import_electron.ipcMain.on("avatar:ready", () => {
     console.log("[desktop-avatar] Renderer ready");
+    if (win && !win.isDestroyed()) win.webContents.send("avatar:settings", { ...settings });
+    syncMouseLight();
     if (process.env.AVATAR_SMOKE_TEST === "1") {
       setTimeout(() => {
         import_electron.app.exit(0);

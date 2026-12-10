@@ -8,10 +8,12 @@ const presets = {
   Night: { tint: [0.55, 0.68, 0.9], power: 0.8 },
 };
 
+const fixedDirection = [-0.7, -0.7, 0.8] as const;
+
 export class SceneLighting {
   readonly uniforms = new PIXI.UniformGroup({
     uTint: { value: new Float32Array([1, 1, 1]), type: 'vec3<f32>' },
-    uDirection: { value: new Float32Array([-0.7, -0.7, 0.8]), type: 'vec3<f32>' },
+    uDirection: { value: new Float32Array(fixedDirection), type: 'vec3<f32>' },
     uRelief: { value: 0, type: 'f32' },
     // Emitter x, y and radius in canonical scene pixels.
     uEmitter: { value: new Float32Array(3), type: 'vec3<f32>' },
@@ -33,6 +35,12 @@ export class SceneLighting {
     u.uTint.set(presets[preset].tint);
     u.uRelief = preset === 'Off' ? 0 : 0.85;
     u.uLocalPower = lantern && u.uEmitter[2] > 0 ? presets[preset].power : 0;
+  }
+
+  setDirection(x: number = fixedDirection[0], y: number = fixedDirection[1]): void {
+    const direction = this.uniforms.uniforms.uDirection;
+    direction[0] = x;
+    direction[1] = y;
   }
 }
 

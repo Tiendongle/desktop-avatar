@@ -82,6 +82,7 @@ export interface AvatarSettings {
   showEnvironment: boolean;
   animatedWater: boolean;
   lightingPreset: LightingPreset;
+  lightFollowsMouse: boolean;
   lanternLight: boolean;
   clickGroundToWalk: boolean;
 }
@@ -108,4 +109,5 @@ export interface AvatarAPI {
   saveCaptureStrip: (pngDataUrl: string) => void;
   onSettingsChange: (cb: (settings: AvatarSettings) => void) => () => void;
   onWindowMetrics: (cb: (metrics: WindowMetrics) => void) => () => void;
+  onLightDirection: (cb: (x: number, y: number) => void) => () => void;
 }

@@ -384,6 +384,7 @@ async function bootstrap(): Promise<void> {
     sceneRenderer.setEnvironmentVisible(next.showEnvironment);
     sceneRenderer.setWaterAnimated(next.animatedWater);
     sceneRenderer.setLighting(next.lightingPreset, next.lanternLight);
+    if (!next.lightFollowsMouse) sceneRenderer.setLightDirection();
     if (prevEnv !== next.showEnvironment) {
       controller.setTerrain(next.showEnvironment ? sceneRenderer.terrain : flatTerrain);
     }
@@ -411,6 +412,9 @@ async function bootstrap(): Promise<void> {
 
   window.avatarAPI.onSettingsChange(applySettings);
   window.avatarAPI.onWindowMetrics(applyMetrics);
+  window.avatarAPI.onLightDirection((x, y) => {
+    if (currentSettings.lightFollowsMouse) sceneRenderer.setLightDirection(x, y);
+  });
 
   // Cached click-through flag so we only send IPC when the state flips
   let isIgnoringMouse = true;
