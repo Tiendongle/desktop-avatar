@@ -1,0 +1,52 @@
+{
+  "name": "desktop-avatar",
+  "version": "0.1.0",
+  "description": "Cross-platform transparent desktop avatar walking on the Windows Taskbar and macOS Dock using PixiJS v8 and Electron.",
+  "main": "dist/main.cjs",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "start": "node scripts/build.mjs && electron .",
+    "dist:win": "node scripts/build.mjs && electron-builder --win",
+    "dist:mac": "node scripts/build.mjs && electron-builder --mac"
+  },
+  "dependencies": {
+    "pixi.js": "^8.6.0"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.24.2",
+    "typescript": "^5.7.2"
+  },
+  "build": {
+    "appId": "com.tienshi.desktop-avatar",
+    "productName": "Desktop Avatar",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "assets/rig/**/*",
+      "assets/scenes/**/*",
+      "!assets/rig/raw/**/*"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.utilities",
+      "extendInfo": {
+        "LSUIElement": true
+      }
+    }
+  }
+}

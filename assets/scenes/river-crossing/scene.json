@@ -1,0 +1,126 @@
+{
+  "id": "river-crossing",
+  "name": "Little Grove — River Crossing",
+  "version": "1.0.0",
+  "canonicalSize": {
+    "width": 1240,
+    "height": 120
+  },
+  "recommendedAvatarHeightRatio": 0.52,
+  "layers": [
+    {
+      "id": "base",
+      "path": "layers/base.png",
+      "plane": "background",
+      "zIndex": 10
+    },
+    {
+      "id": "rear_railing",
+      "path": "layers/rear_railing.png",
+      "plane": "midground_back",
+      "zIndex": 20
+    },
+    {
+      "id": "bridge_deck",
+      "path": "layers/bridge_deck.png",
+      "plane": "midground_back",
+      "zIndex": 30,
+      "deckLandingSeat": {
+        "startX": 485,
+        "spanX": 65,
+        "offsetY": 0
+      }
+    },
+    {
+      "id": "front_railing",
+      "path": "layers/front_railing.png",
+      "plane": "foreground",
+      "zIndex": 10,
+      "offsetY": -8
+    },
+    {
+      "id": "foreground",
+      "path": "layers/foreground.png",
+      "plane": "foreground",
+      "zIndex": 20
+    }
+  ],
+  "waterRegions": [
+    {
+      "id": "river",
+      "plane": "background",
+      "zIndex": 5,
+      "texturePath": "layers/water_tex.png",
+      "maskPath": "layers/water_mask.png",
+      "roi": {
+        "x": 500,
+        "y": 70,
+        "width": 250,
+        "height": 50
+      },
+      "bankFalloffPx": 9,
+      "currentSpeed": 0.55,
+      "distortion": 0.65,
+      "bankInfluence": 0.65,
+      "waveSpacing": 0.65,
+      "reflectionIntensity": 0.0,
+      "animated": true
+    }
+  ],
+  "terrain": {
+    "type": "monotone-hermite",
+    "walkBounds": [42, 1198],
+    "points": [
+      [0, 82],
+      [400, 82],
+      [477.5, 82.0],
+      [485.0, 78.60036948278477],
+      [492.5, 75.63592052176551],
+      [500.0, 73.35601334748975],
+      [507.5, 71.46633095707568],
+      [515.0, 69.80143242833307],
+      [522.5, 68.57111603215532],
+      [530.0, 67.7894682238738],
+      [537.5, 66.62988381616867],
+      [545.0, 65.03451842863643],
+      [552.5, 63.83986773851054],
+      [560.0, 63.042335204004246],
+      [567.5, 62.39465857727893],
+      [575.0, 61.92650932807523],
+      [582.5, 61.6004234794479],
+      [590.0, 61.39662005156985],
+      [597.5, 61.35256302138632],
+      [605.0, 61.500021841346886],
+      [612.5, 62.115930229030795],
+      [620.0, 62.871804034582134],
+      [627.5, 63.045637494312146],
+      [635.0, 63.141845593811624],
+      [642.5, 63.71429576823904],
+      [650.0, 64.59275170635523],
+      [657.5, 65.64084453207948],
+      [665.0, 66.8034272713484],
+      [672.5, 68.12575640831184],
+      [680.0, 69.68066191415137],
+      [687.5, 71.45046079174882],
+      [695.0, 73.6194758076748],
+      [702.5, 76.08880206279386],
+      [710.0, 78.0219438798726],
+      [717.5, 79.53968512058243],
+      [725.0, 81.49410647656606],
+      [732.5, 83.8810119824056],
+      [740.0, 86.4453468830578],
+      [747.5, 89.39001607765813],
+      [755.0, 92.99584953738814],
+      [762.5, 97.0],
+      [850, 97],
+      [1240, 97]
+    ]
+  },
+  "pointsOfInterest": [
+    { "id": "left_meadow", "x": 220, "kind": "inspect", "weight": 1.0 },
+    { "id": "left_bank", "x": 385, "kind": "scenic", "weight": 1.2 },
+    { "id": "bridge_crest", "x": 600, "kind": "crossing", "weight": 1.4 },
+    { "id": "right_bank", "x": 845, "kind": "scenic", "weight": 1.2 },
+    { "id": "right_meadow", "x": 1030, "kind": "inspect", "weight": 1.0 }
+  ]
+}

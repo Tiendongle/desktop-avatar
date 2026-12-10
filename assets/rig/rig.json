@@ -1,0 +1,233 @@
+{
+  "meta": {
+    "name": "Storybook Traveler Girl",
+    "referenceImage": "C:/Users/Tienshi/.gemini/antigravity/brain/e67370b4-1a00-4604-8a62-97ec70d7b7e6/.user_uploaded/media_1796800992003_5b3cc250.png",
+    "artStyle": "Soft painterly 2D storybook illustration with warm brown outlines, diagonal tan-and-sage plaid coat/beanie, cream ribbed-knit scarf, quilted brown leather backpack, mottled tan suede boots/satchel, and dark brown diamond-patterned tights.",
+    "canonicalFacing": "right",
+    "defaultDisplayHeight": 180,
+    "farLimbTint": "#D4C6BC",
+    "coordinateSystem": {
+      "xAxis": "right",
+      "yAxis": "down",
+      "rotationUnit": "degrees",
+      "positiveRotation": "clockwise",
+      "limbBindAxis": "+y (straight down)",
+      "rigToDisplayScale": 0.127
+    }
+  },
+  "parts": {
+    "beanie_hat": {
+      "path": "parts/beanie_hat.png",
+      "width": 447,
+      "height": 401,
+      "pivot": [0.56, 0.56],
+      "defaultScale": 1.38
+    },
+    "head_face_hair": {
+      "path": "parts/head_face_hair.png",
+      "width": 440,
+      "height": 385,
+      "pivot": [0.54, 0.90],
+      "defaultScale": 1.15
+    },
+    "scarf_collar": {
+      "path": "parts/scarf_collar.png",
+      "width": 395,
+      "height": 279,
+      "pivot": [0.50, 0.52],
+      "defaultScale": 0.72
+    },
+    "scarf_tails": {
+      "path": "parts/scarf_tails.png",
+      "width": 258,
+      "height": 388,
+      "pivot": [0.52, 0.12],
+      "defaultScale": 0.72
+    },
+    "torso_coat": {
+      "path": "parts/torso_coat.png",
+      "width": 570,
+      "height": 589,
+      "pivot": [0.50, 0.72],
+      "defaultScale": 1.00
+    },
+    "backpack": {
+      "path": "parts/backpack.png",
+      "width": 440,
+      "height": 393,
+      "pivot": [0.72, 0.35],
+      "defaultScale": 1.05
+    },
+    "satchel": {
+      "path": "parts/satchel.png",
+      "width": 302,
+      "height": 383,
+      "pivot": [0.78, 0.14],
+      "defaultScale": 0.92
+    },
+    "arm_upper": {
+      "path": "parts/arm_upper.png",
+      "width": 260,
+      "height": 576,
+      "pivot": [0.52, 0.14],
+      "defaultScale": 0.43
+    },
+    "arm_forearm": {
+      "path": "parts/arm_forearm.png",
+      "width": 267,
+      "height": 505,
+      "pivot": [0.50, 0.15],
+      "defaultScale": 0.42
+    },
+    "hand": {
+      "path": "parts/hand.png",
+      "width": 316,
+      "height": 235,
+      "pivot": [0.16, 0.54],
+      "defaultScale": 0.40
+    },
+    "leg_thigh": {
+      "path": "parts/leg_thigh.png",
+      "width": 215,
+      "height": 529,
+      "pivot": [0.50, 0.13],
+      "defaultScale": 0.48
+    },
+    "leg_shin": {
+      "path": "parts/leg_shin.png",
+      "width": 203,
+      "height": 519,
+      "pivot": [0.53, 0.14],
+      "defaultScale": 0.48
+    },
+    "boot": {
+      "path": "parts/boot_front.png",
+      "width": 369,
+      "height": 362,
+      "pivot": [0.32, 0.50],
+      "defaultScale": 0.78
+    },
+    "boot_interior": {
+      "path": "parts/boot_interior.png",
+      "width": 369,
+      "height": 362,
+      "pivot": [0.32, 0.50],
+      "defaultScale": 0.78
+    }
+  },
+  "slots": [
+    { "name": "arm_back_upper", "zIndex": 1, "bone": "arm_back_upper", "part": "arm_upper", "tint": "#D4C6BC" },
+    { "name": "arm_back_forearm", "zIndex": 2, "bone": "arm_back_forearm", "part": "arm_forearm", "tint": "#D4C6BC" },
+    { "name": "hand_back", "zIndex": 3, "bone": "hand_back", "part": "hand", "tint": "#D4C6BC" },
+    { "name": "backpack", "zIndex": 4, "bone": "backpack", "part": "backpack", "tint": null },
+    { "name": "boot_back_interior", "zIndex": 5, "bone": "boot_back", "part": "boot_interior", "tint": "#D4C6BC" },
+    { "name": "leg_back_thigh", "zIndex": 6, "bone": "leg_back_thigh", "part": "leg_thigh", "tint": "#D4C6BC" },
+    { "name": "leg_back_shin", "zIndex": 7, "bone": "leg_back_shin", "part": "leg_shin", "tint": "#D4C6BC" },
+    { "name": "boot_back", "zIndex": 8, "bone": "boot_back", "part": "boot", "tint": "#D4C6BC" },
+    { "name": "boot_front_interior", "zIndex": 9, "bone": "boot_front", "part": "boot_interior", "tint": null },
+    { "name": "leg_front_thigh", "zIndex": 10, "bone": "leg_front_thigh", "part": "leg_thigh", "tint": null },
+    { "name": "leg_front_shin", "zIndex": 11, "bone": "leg_front_shin", "part": "leg_shin", "tint": null },
+    { "name": "boot_front", "zIndex": 12, "bone": "boot_front", "part": "boot", "tint": null },
+    { "name": "torso_coat", "zIndex": 13, "bone": "torso", "part": "torso_coat", "tint": null },
+    { "name": "satchel", "zIndex": 14, "bone": "satchel", "part": "satchel", "tint": null },
+    { "name": "scarf_tails", "zIndex": 15, "bone": "scarf_tails", "part": "scarf_tails", "tint": null },
+    { "name": "scarf_collar", "zIndex": 16, "bone": "scarf_collar", "part": "scarf_collar", "tint": null },
+    { "name": "head_face_hair", "zIndex": 17, "bone": "head", "part": "head_face_hair", "tint": null },
+    { "name": "beanie_hat", "zIndex": 18, "bone": "beanie", "part": "beanie_hat", "tint": null },
+    { "name": "arm_front_upper", "zIndex": 19, "bone": "arm_front_upper", "part": "arm_upper", "tint": null },
+    { "name": "arm_front_forearm", "zIndex": 20, "bone": "arm_front_forearm", "part": "arm_forearm", "tint": null },
+    { "name": "hand_front", "zIndex": 21, "bone": "hand_front", "part": "hand", "tint": null }
+  ],
+  "bones": [
+    { "name": "root", "parent": null, "x": 0, "y": 0, "restRotation": 0, "length": 0 },
+    { "name": "pelvis", "parent": "root", "x": 0, "y": -584, "restRotation": 0, "length": 0 },
+    { "name": "torso", "parent": "pelvis", "x": 0, "y": 0, "restRotation": 0, "length": 340 },
+    { "name": "neck", "parent": "torso", "x": 46, "y": -340, "restRotation": 0, "length": 42 },
+    { "name": "head", "parent": "neck", "x": 0, "y": -32, "restRotation": 0, "length": 310 },
+    { "name": "beanie", "parent": "head", "x": -38, "y": -176, "restRotation": -6, "length": 260 },
+    { "name": "backpack", "parent": "torso", "x": -48, "y": -230, "restRotation": 0, "length": 280 },
+    { "name": "satchel", "parent": "torso", "x": 85, "y": -242, "restRotation": -4, "length": 250 },
+    { "name": "scarf_collar", "parent": "torso", "x": 45, "y": -325, "restRotation": 0, "length": 110 },
+    { "name": "scarf_tails", "parent": "scarf_collar", "x": 75, "y": 32, "restRotation": 0, "length": 235 },
+    { "name": "arm_front_upper", "parent": "torso", "x": -56, "y": -268, "restRotation": 10, "length": 184 },
+    { "name": "arm_front_forearm", "parent": "arm_front_upper", "x": 0, "y": 184, "restRotation": -58, "length": 155 },
+    { "name": "hand_front", "parent": "arm_front_forearm", "x": 0, "y": 155, "restRotation": 42, "length": 95 },
+    { "name": "arm_back_upper", "parent": "torso", "x": 62, "y": -258, "restRotation": -14, "length": 184 },
+    { "name": "arm_back_forearm", "parent": "arm_back_upper", "x": 0, "y": 184, "restRotation": -42, "length": 155 },
+    { "name": "hand_back", "parent": "arm_back_forearm", "x": 0, "y": 155, "restRotation": 48, "length": 95 },
+    { "name": "leg_front_thigh", "parent": "pelvis", "x": 6, "y": -15, "restRotation": 16, "length": 206 },
+    { "name": "leg_front_shin", "parent": "leg_front_thigh", "x": 0, "y": 206, "restRotation": 6, "length": 268 },
+    { "name": "boot_front", "parent": "leg_front_shin", "x": 0, "y": 268, "restRotation": -22, "length": 135 },
+    { "name": "leg_back_thigh", "parent": "pelvis", "x": -8, "y": -18, "restRotation": -22, "length": 206 },
+    { "name": "leg_back_shin", "parent": "leg_back_thigh", "x": 0, "y": 206, "restRotation": 10, "length": 268 },
+    { "name": "boot_back", "parent": "leg_back_shin", "x": 0, "y": 268, "restRotation": 12, "length": 135 }
+  ],
+  "ikChains": {
+    "leg_front_ik": {
+      "rootBone": "leg_front_thigh",
+      "midBone": "leg_front_shin",
+      "endBone": "boot_front",
+      "bendDirection": 1,
+      "limits": {
+        "root": { "minDeg": -65, "maxDeg": 75 },
+        "mid": { "minDeg": 0, "maxDeg": 125 }
+      }
+    },
+    "leg_back_ik": {
+      "rootBone": "leg_back_thigh",
+      "midBone": "leg_back_shin",
+      "endBone": "boot_back",
+      "bendDirection": 1,
+      "limits": {
+        "root": { "minDeg": -65, "maxDeg": 75 },
+        "mid": { "minDeg": 0, "maxDeg": 125 }
+      }
+    },
+    "arm_front_ik": {
+      "rootBone": "arm_front_upper",
+      "midBone": "arm_front_forearm",
+      "endBone": "hand_front",
+      "bendDirection": -1,
+      "limits": {
+        "root": { "minDeg": -85, "maxDeg": 95 },
+        "mid": { "minDeg": -125, "maxDeg": 0 }
+      }
+    },
+    "arm_back_ik": {
+      "rootBone": "arm_back_upper",
+      "midBone": "arm_back_forearm",
+      "endBone": "hand_back",
+      "bendDirection": -1,
+      "limits": {
+        "root": { "minDeg": -85, "maxDeg": 95 },
+        "mid": { "minDeg": -125, "maxDeg": 0 }
+      }
+    }
+  },
+  "secondaryPhysics": {
+    "beanie_hat": {
+      "bone": "beanie",
+      "stiffness": 85.0,
+      "damping": 10.5,
+      "maxAngleDeg": 10.0
+    },
+    "backpack": {
+      "bone": "backpack",
+      "stiffness": 110.0,
+      "damping": 12.0,
+      "maxAngleDeg": 7.0
+    },
+    "satchel": {
+      "bone": "satchel",
+      "stiffness": 70.0,
+      "damping": 8.5,
+      "maxAngleDeg": 14.0
+    },
+    "scarf_tails": {
+      "bone": "scarf_tails",
+      "stiffness": 55.0,
+      "damping": 7.5,
+      "maxAngleDeg": 16.0
+    }
+  }
+}
