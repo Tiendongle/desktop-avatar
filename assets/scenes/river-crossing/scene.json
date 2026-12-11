@@ -1,7 +1,7 @@
 {
   "id": "river-crossing",
   "name": "Little Grove — River Crossing",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "canonicalSize": {
     "width": 1240,
     "height": 120
@@ -12,26 +12,90 @@
       "id": "base",
       "path": "layers/base.png",
       "material": { "normalPath": "materials/banks-normal.png", "response": 0.65, "ySign": 1 },
+      "width": 1240,
+      "height": 120,
+      "groundExtension": {
+        "left": 170, "right": 235, "leftInset": 48, "bottomTrim": 6,
+        "textureVariants": [
+          { "path": "layers/base-2x.png", "normalPath": "materials/banks-normal-2x.png" },
+          { "path": "layers/base-3x.png", "normalPath": "materials/banks-normal-3x.png" }
+        ]
+      },
       "plane": "background",
       "zIndex": 10
     },
     {
       "id": "tree",
-      "path": "materials/tree.png",
-      "material": { "normalPath": "materials/tree-normal.png", "response": 0.65, "ySign": -1 },
+      "path": "trees/field-maple.png",
+      "material": { "normalPath": "trees/field-maple-normal.png", "response": 0.55, "ySign": 1 },
+      "plane": "background",
+      "zIndex": 14,
+      "offsetX": 92.5,
+      "offsetY": -17,
+      "width": 96,
+      "height": 96
+    },
+    {
+      "id": "meadow-birch",
+      "path": "trees/silver-birch.png",
+      "material": { "normalPath": "trees/silver-birch-normal.png", "response": 0.55, "ySign": 1 },
+      "plane": "background",
+      "zIndex": 14,
+      "offsetX": 144,
+      "offsetY": -11,
+      "width": 90,
+      "height": 90
+    },
+    {
+      "id": "meadow-hazel",
+      "path": "trees/low-hazel.png",
+      "material": { "normalPath": "trees/low-hazel-normal.png", "response": 0.55, "ySign": 1 },
+      "plane": "foreground",
+      "zIndex": 8,
+      "offsetX": 53,
+      "offsetY": 6,
+      "width": 84,
+      "height": 84
+    },
+    {
+      "id": "silver-birch",
+      "path": "trees/silver-birch.png",
+      "material": { "normalPath": "trees/silver-birch-normal.png", "response": 0.55, "ySign": 1 },
       "plane": "background",
       "zIndex": 15,
-      "offsetX": 110,
-      "offsetY": 16,
-      "width": 61,
-      "height": 72
+      "offsetX": 359,
+      "offsetY": -30,
+      "width": 98,
+      "height": 98
+    },
+    {
+      "id": "right-bank-birch",
+      "path": "trees/silver-birch.png",
+      "material": { "normalPath": "trees/silver-birch-normal.png", "response": 0.55, "ySign": 1 },
+      "plane": "background",
+      "zIndex": 14,
+      "offsetX": 777,
+      "offsetY": 9,
+      "width": 88,
+      "height": 88
+    },
+    {
+      "id": "low-hazel",
+      "path": "trees/low-hazel.png",
+      "material": { "normalPath": "trees/low-hazel-normal.png", "response": 0.55, "ySign": 1 },
+      "plane": "foreground",
+      "zIndex": 8,
+      "offsetX": 801,
+      "offsetY": 10,
+      "width": 96,
+      "height": 96
     },
     {
       "id": "bush",
-      "path": "materials/bush.png",
-      "material": { "normalPath": "materials/bush-normal.png", "response": 0.65, "ySign": -1 },
-      "plane": "background",
-      "zIndex": 15,
+      "path": "props/bridge-shrub.png",
+      "material": { "normalPath": "props/bridge-shrub-normal.png", "response": 0.55, "ySign": 1, "xyStrength": 0.8 },
+      "plane": "foreground",
+      "zIndex": 8,
       "offsetX": 316,
       "offsetY": 44,
       "width": 58,
@@ -39,31 +103,126 @@
     },
     {
       "id": "bench",
-      "path": "materials/bench.png",
-      "material": { "normalPath": "materials/bench-normal.png", "response": 0.65, "ySign": 1 },
+      "path": "props/garden-bench.png",
+      "material": { "normalPath": "props/garden-bench-normal.png", "response": 0.6, "ySign": 1 },
+      "meadowPlacement": { "extensionOffset": 0.38 },
       "plane": "background",
-      "zIndex": 15,
-      "offsetX": 872,
-      "offsetY": 68,
-      "width": 55,
+      "zIndex": 16,
+      "offsetX": 870.5,
+      "offsetY": 64,
+      "width": 58,
       "height": 35
     },
     {
       "id": "lantern",
-      "path": "materials/lantern.png",
-      "material": { "normalPath": "materials/lantern-normal.png", "response": 0.65, "ySign": 1 },
-      "plane": "background",
-      "zIndex": 15,
-      "offsetX": 987,
+      "path": "props/carry-lantern.png",
+      "material": { "normalPath": "props/carry-lantern-normal.png", "response": 0.65, "ySign": 1 },
+      "meadowPlacement": { "extensionOffset": 0.64 },
+      "plane": "foreground",
+      "zIndex": 8,
+      "offsetX": 991,
       "offsetY": 59,
-      "width": 26,
+      "width": 18,
       "height": 44,
-      "localLight": { "offsetX": 13, "offsetY": 18, "radius": 110 }
+      "lantern": { "gripUV": [0.501, 0.024], "emissionMaskPath": "props/carry-lantern-emission.png" },
+      "localLight": { "offsetX": 9.1, "offsetY": 28.8, "radius": 110 }
+    },
+    {
+      "id": "meadow-wildflowers",
+      "path": "props/wildflowers.png",
+      "material": { "normalPath": "props/wildflowers-normal.png", "response": 0.43, "ySign": 1 },
+      "plane": "foreground",
+      "zIndex": 8,
+      "offsetX": 53,
+      "offsetY": 61,
+      "width": 34,
+      "height": 28
+    },
+    {
+      "id": "right-bank-wildflowers",
+      "path": "props/wildflowers.png",
+      "material": { "normalPath": "props/wildflowers-normal.png", "response": 0.43, "ySign": 1 },
+      "plane": "foreground",
+      "zIndex": 8,
+      "offsetX": 812,
+      "offsetY": 83,
+      "width": 27,
+      "height": 23
+    },
+    {
+      "id": "meadow-mushrooms",
+      "path": "props/mushrooms.png",
+      "material": { "normalPath": "props/mushrooms-normal.png", "response": 0.5, "ySign": 1 },
+      "plane": "foreground",
+      "zIndex": 8,
+      "offsetX": 225,
+      "offsetY": 65,
+      "width": 23,
+      "height": 25
+    },
+    {
+      "id": "bench-mushrooms",
+      "path": "props/mushrooms.png",
+      "material": { "normalPath": "props/mushrooms-normal.png", "response": 0.5, "ySign": 1 },
+      "meadowPlacement": { "extensionOffset": 0.38 },
+      "plane": "foreground",
+      "zIndex": 8,
+      "offsetX": 928,
+      "offsetY": 81,
+      "width": 19,
+      "height": 21
+    },
+    {
+      "id": "meadow-fern",
+      "path": "props/fern-clump.png",
+      "material": { "normalPath": "props/fern-clump-normal.png", "response": 0.47, "ySign": 1 },
+      "plane": "foreground",
+      "zIndex": 8,
+      "offsetX": 168,
+      "offsetY": 67,
+      "width": 46,
+      "height": 22
+    },
+    {
+      "id": "bridge-approach-fern",
+      "path": "props/fern-clump.png",
+      "material": { "normalPath": "props/fern-clump-normal.png", "response": 0.47, "ySign": 1 },
+      "plane": "foreground",
+      "zIndex": 8,
+      "offsetX": 423,
+      "offsetY": 77,
+      "width": 40,
+      "height": 19
+    },
+    {
+      "id": "hill-mossy-stones",
+      "path": "props/mossy-stones.png",
+      "material": { "normalPath": "props/mossy-stones-normal.png", "response": 0.52, "ySign": 1 },
+      "plane": "foreground",
+      "zIndex": 8,
+      "offsetX": 276,
+      "offsetY": 65,
+      "width": 39,
+      "height": 18
+    },
+    {
+      "id": "right-shore-mossy-stones",
+      "path": "props/mossy-stones.png",
+      "material": { "normalPath": "props/mossy-stones-normal.png", "response": 0.52, "ySign": 1 },
+      "plane": "foreground",
+      "zIndex": 8,
+      "offsetX": 752,
+      "offsetY": 90,
+      "width": 36,
+      "height": 17
     },
     {
       "id": "rear_railing",
       "path": "layers/rear_railing.png",
       "material": { "normalPath": "materials/rear-normal.png", "response": 0.65, "ySign": -1 },
+      "textureVariants": [
+        { "path": "layers/rear_railing-2x.png", "normalPath": "materials/rear-normal-2x.png" }
+      ],
       "plane": "midground_back",
       "zIndex": 20
     },
@@ -71,6 +230,9 @@
       "id": "bridge_deck",
       "path": "layers/bridge_deck.png",
       "material": { "normalPath": "materials/deck-normal.png", "response": 0.45, "ySign": -1 },
+      "textureVariants": [
+        { "path": "layers/bridge_deck-2x.png", "normalPath": "materials/deck-normal-2x.png" }
+      ],
       "plane": "midground_back",
       "zIndex": 30,
       "deckLandingSeat": {
@@ -83,6 +245,9 @@
       "id": "front_railing",
       "path": "layers/front_railing.png",
       "material": { "normalPath": "materials/front-normal.png", "response": 0.65, "ySign": -1 },
+      "textureVariants": [
+        { "path": "layers/front_railing-2x.png", "normalPath": "materials/front-normal-2x.png" }
+      ],
       "plane": "foreground",
       "zIndex": 10,
       "offsetY": -8
@@ -91,9 +256,36 @@
       "id": "foreground",
       "path": "layers/foreground.png",
       "material": { "normalPath": "materials/foreground-normal.png", "response": 0.65, "ySign": 1 },
+      "width": 1240,
+      "height": 120,
+      "groundExtension": {
+        "left": 170, "right": 235, "leftInset": 48, "bottomTrim": 6,
+        "textureVariants": [
+          { "path": "layers/foreground-2x.png", "normalPath": "materials/foreground-normal-2x.png" }
+        ]
+      },
       "plane": "foreground",
       "zIndex": 20
     }
+  ],
+  "meadowFiller": [
+    { "source": "meadow-fern", "x": 2, "extensionOffset": -0.49, "minExtension": 64, "scale": 0.68 },
+    { "source": "meadow-wildflowers", "x": 1215, "extensionOffset": 0.87, "minExtension": 64, "scale": 0.72 },
+    { "source": "tree", "x": 0, "extensionOffset": -0.65, "minExtension": 170, "scale": 0.89, "groundOffset": 5, "plane": "foreground", "zIndex": 8 },
+    { "source": "meadow-birch", "x": 32, "extensionOffset": -0.65, "minExtension": 170, "scale": 0.74 },
+    { "source": "meadow-wildflowers", "x": -24, "extensionOffset": -0.65, "minExtension": 170, "scale": 0.85 },
+    { "source": "hill-mossy-stones", "x": 0, "extensionOffset": -0.20, "minExtension": 170, "scale": 0.75 },
+    { "source": "meadow-hazel", "x": 945, "extensionOffset": 0.51, "minExtension": 170, "scale": 0.79 },
+    { "source": "meadow-fern", "x": 976, "extensionOffset": 0.51, "minExtension": 170, "scale": 0.66 },
+    { "source": "right-bank-birch", "x": 1207, "extensionOffset": 0.91, "minExtension": 170, "scale": 0.80 },
+    { "source": "bush", "x": 1182, "extensionOffset": 0.91, "minExtension": 170, "scale": 0.70 },
+    { "source": "low-hazel", "x": -28, "extensionOffset": -0.22, "minExtension": 490, "scale": 0.88 },
+    { "source": "meadow-mushrooms", "x": 7, "extensionOffset": -0.22, "minExtension": 490, "scale": 0.82 },
+    { "source": "meadow-hazel", "x": 15, "extensionOffset": -0.86, "minExtension": 490, "scale": 0.70 },
+    { "source": "tree", "x": 938, "extensionOffset": 0.11, "minExtension": 490, "scale": 0.71, "groundOffset": 5, "plane": "foreground", "zIndex": 8 },
+    { "source": "hill-mossy-stones", "x": 974, "extensionOffset": 0.11, "minExtension": 490, "scale": 0.74 },
+    { "source": "right-bank-wildflowers", "x": 1035, "extensionOffset": 0.76, "minExtension": 490, "scale": 0.96 },
+    { "source": "low-hazel", "x": 1067, "extensionOffset": 0.76, "minExtension": 490, "scale": 0.72 }
   ],
   "waterRegions": [
     {
@@ -118,13 +310,69 @@
       "animated": true
     }
   ],
+  "cottage": {
+    "groundX": 1100,
+    "extensionOffset": 0.88,
+    "heightInFernHeights": 2,
+    "windowColors": { "Day": "#6e8287", "Dusk": "#e7ae69", "Night": "#ffb946" },
+    "smokeLightAmount": 0.75,
+    "seasons": {
+      "spring": {
+        "path": "cottage/spring-glass.png",
+        "material": { "normalPath": "cottage/base-normal.png", "response": 0.65, "ySign": -1 },
+        "windowMaskPath": "cottage/base-mask.png",
+        "groundAnchor": [0.4133574, 0.9735183],
+        "chimneyUV": [0.738267148, 0.037831021],
+        "windows": [[0.2491, 0.7196], [0.6316, 0.7255], [0.8368, 0.7396]]
+      },
+      "summer": {
+        "path": "cottage/summer-glass.png",
+        "material": { "normalPath": "cottage/base-normal.png", "response": 0.65, "ySign": -1 },
+        "windowMaskPath": "cottage/base-mask.png",
+        "groundAnchor": [0.4133574, 0.9735183],
+        "chimneyUV": [0.738267148, 0.037831021],
+        "windows": [[0.2491, 0.7196], [0.6316, 0.7255], [0.8368, 0.7396]]
+      },
+      "autumn": {
+        "path": "cottage/autumn-glass.png",
+        "material": { "normalPath": "cottage/base-normal.png", "response": 0.65, "ySign": -1 },
+        "windowMaskPath": "cottage/base-mask.png",
+        "groundAnchor": [0.4133574, 0.9735183],
+        "chimneyUV": [0.738267148, 0.037831021],
+        "windows": [[0.2491, 0.7196], [0.6316, 0.7255], [0.8368, 0.7396]]
+      },
+      "winter": {
+        "path": "cottage/winter-glass.png",
+        "material": { "normalPath": "cottage/winter-normal.png", "response": 0.65, "ySign": -1 },
+        "windowMaskPath": "cottage/winter-mask.png",
+        "groundAnchor": [0.4133574, 0.9735183],
+        "chimneyUV": [0.744140625, 0.030054644808743168],
+        "windows": [[0.2502, 0.7191], [0.6369, 0.7233], [0.8454, 0.7397]]
+      }
+    }
+  },
   "terrain": {
     "type": "monotone-hermite",
     "walkBounds": [42, 1198],
     "points": [
       [0, 82],
-      [400, 82],
-      [477.5, 82.0],
+      [48, 82],
+      [136, 83],
+      [176, 83],
+      [212, 80],
+      [218, 80],
+      [240, 77],
+      [265, 73.5],
+      [292, 69.5],
+      [318, 65.5],
+      [344, 63.5],
+      [360, 64],
+      [381, 68],
+      [401, 73],
+      [420, 79],
+      [440, 82.5],
+      [467, 83],
+      [477.5, 82],
       [485.0, 78.60036948278477],
       [492.5, 75.63592052176551],
       [500.0, 73.35601334748975],
@@ -163,8 +411,19 @@
       [747.5, 89.39001607765813],
       [755.0, 92.99584953738814],
       [762.5, 97.0],
-      [850, 97],
-      [1240, 97]
+      [783, 99],
+      [824, 99],
+      [870, 101],
+      [912, 100],
+      [951, 97],
+      [981, 94.5],
+      [1005, 92.5],
+      [1035, 92.5],
+      [1075, 95],
+      [1128, 98],
+      [1168, 98],
+      [1215, 96],
+      [1240, 96]
     ]
   },
   "pointsOfInterest": [
@@ -172,6 +431,6 @@
     { "id": "left_bank", "x": 385, "kind": "scenic", "weight": 1.2 },
     { "id": "bridge_crest", "x": 600, "kind": "crossing", "weight": 1.4 },
     { "id": "right_bank", "x": 845, "kind": "scenic", "weight": 1.2 },
-    { "id": "right_meadow", "x": 1030, "kind": "inspect", "weight": 1.0 }
+    { "id": "right_meadow", "x": 1030, "extensionOffset": 0.64, "kind": "inspect", "weight": 1.0 }
   ]
 }

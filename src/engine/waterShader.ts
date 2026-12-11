@@ -35,15 +35,16 @@ vec3 sampleWater(highp sampler2D source, vec2 position, ivec2 size) {
 
 void main(void) {
   ivec2 region = textureSize(uMaskBankTex, 0);
-  ivec2 pixel = min(ivec2(vUV * vec2(region)), region - 1);
-  vec2 maskBank = texelFetch(uMaskBankTex, pixel, 0).rg;
+  vec2 maskBank = texture(uMaskBankTex, vUV).rg;
   float alpha = maskBank.r;
   if (alpha == 0.0) {
     discard;
   }
 
-  float x = float(pixel.x);
-  float y = float(pixel.y);
+  // Match the handoff at logical pixel centers and interpolate the ripples between them.
+  vec2 pixel = clamp(vUV * vec2(region) - 0.5, vec2(0.0), vec2(region - 1));
+  float x = pixel.x;
+  float y = pixel.y;
   float depth = y / max(1.0, float(region.y - 1));
   float spread = 1.5 + depth * 0.7;
 
@@ -163,7 +164,7 @@ export class WaterSurface {
     const { x: roiX, y: roiY, width, height } = def.roi;
     const maskPixels = WaterSurface.readPixels(maskBitmap, roiX, roiY, width, height);
     // R stores mask coverage and G stores the precomputed shoreline falloff.
-    const maskBank = new Float32Array(width * height * 2);
+    const maskBank = new Uint8Array(width * height * 4);
     const falloff = Math.max(1, def.bankFalloffPx);
 
     for (let y = 0; y < height; y++) {
@@ -173,7 +174,8 @@ export class WaterSurface {
       for (let x = 0; x < width; x++) {
         const pixel = rowStart + x;
         const value = maskPixels[pixel * 4];
-        maskBank[pixel * 2] = value / 255;
+        maskBank[pixel * 4] = value;
+        maskBank[pixel * 4 + 3] = 255;
         if (value > 127) {
           left = Math.min(left, x);
           right = x;
@@ -182,7 +184,7 @@ export class WaterSurface {
 
       for (let x = left; x <= right; x++) {
         const distance = Math.min(x - left, right - x);
-        maskBank[(rowStart + x) * 2 + 1] = Math.exp(-distance / falloff);
+        maskBank[(rowStart + x) * 4 + 1] = Math.round(255 * Math.exp(-distance / falloff));
       }
     }
 
@@ -190,9 +192,9 @@ export class WaterSurface {
       resource: maskBank,
       width,
       height,
-      format: 'rg32float',
+      format: 'rgba8unorm',
       alphaMode: 'no-premultiply-alpha',
-      scaleMode: 'nearest',
+      scaleMode: 'linear',
     });
   }
 

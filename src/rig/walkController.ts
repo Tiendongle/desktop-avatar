@@ -136,6 +136,8 @@ export class WalkController {
   private turnImpulseX = 0;
   private scarfWaveClock = 0;
   private pendingInspect = false;
+  private carryingLantern = false;
+  private lanternCarryBlend = 0;
   private footAnchors: [number | null, number | null] = [null, null];
   private anchorFacing: 1 | -1 = 1;
 
@@ -188,6 +190,10 @@ export class WalkController {
     this.pendingInspect = false;
     this.state = 'inspecting';
     this.stateTimer = 4;
+  }
+
+  public setCarryingLantern(carrying: boolean): void {
+    this.carryingLantern = carrying;
   }
 
   private pickNextDestination(): void {
@@ -458,6 +464,7 @@ export class WalkController {
     const isAirborne =
       this.state === 'dragging' || this.state === 'falling' || this.state === 'hopping';
     this.airborneBlend = approach(this.airborneBlend, isAirborne ? 1 : 0, 0.22, safeDt);
+    this.lanternCarryBlend = approach(this.lanternCarryBlend, this.carryingLantern ? 1 : 0, 0.18, safeDt);
 
     if (this.landingSquash > 0) {
       this.landingSquash = Math.max(0, this.landingSquash - safeDt * 4.5);
@@ -694,6 +701,10 @@ export class WalkController {
         forearmLocalDeg = blendAngleDeg(forearmLocalDeg, airForearmDeg, this.airborneBlend);
       }
 
+      const carry = cfg.isBack ? 0 : this.lanternCarryBlend;
+      const carrySway = Math.cos(cfg.t) * this.walkBlend * 5;
+      upperWorldDeg = blendAngleDeg(upperWorldDeg, -25 + carrySway, carry);
+      forearmLocalDeg = blendAngleDeg(forearmLocalDeg, -28, carry);
       this.rig.setWorldRotation(cfg.upperName, upperWorldDeg);
       const forearmBone = this.rig.getBone(cfg.forearmName);
       forearmBone.localRotDeg = forearmLocalDeg;
@@ -705,7 +716,7 @@ export class WalkController {
         this.walkBlend *
         (1 - inspectActive) *
         (1 - this.airborneBlend);
-      handBone.localRotDeg = baseHandDeg + wristLagDeg;
+      handBone.localRotDeg = blendAngleDeg(baseHandDeg + wristLagDeg, 65, carry);
     }
 
     // Secondary spring-damper physics (beanie_hat, backpack, satchel, scarf_tails)

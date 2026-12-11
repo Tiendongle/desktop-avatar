@@ -33,7 +33,7 @@ var api = {
     return () => import_electron.ipcRenderer.removeListener("avatar:metrics", listener);
   },
   onLightDirection: (cb) => {
-    const listener = (_event, x, y) => cb(x, y);
+    const listener = (_event, x) => cb(x);
     import_electron.ipcRenderer.on("avatar:light-direction", listener);
     return () => import_electron.ipcRenderer.removeListener("avatar:light-direction", listener);
   }

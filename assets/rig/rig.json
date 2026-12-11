@@ -18,6 +18,7 @@
   "parts": {
     "beanie_hat": {
       "path": "parts/beanie_hat.png",
+      "normalPath": "normals/beanie_hat.png",
       "width": 447,
       "height": 401,
       "pivot": [0.56, 0.56],
@@ -25,6 +26,7 @@
     },
     "head_face_hair": {
       "path": "parts/head_face_hair.png",
+      "normalPath": "normals/head_face_hair.png",
       "width": 440,
       "height": 385,
       "pivot": [0.54, 0.90],
@@ -32,6 +34,7 @@
     },
     "scarf_collar": {
       "path": "parts/scarf_collar.png",
+      "normalPath": "normals/scarf_collar.png",
       "width": 395,
       "height": 279,
       "pivot": [0.50, 0.52],
@@ -39,6 +42,7 @@
     },
     "scarf_tails": {
       "path": "parts/scarf_tails.png",
+      "normalPath": "normals/scarf_tails.png",
       "width": 258,
       "height": 388,
       "pivot": [0.52, 0.12],
@@ -46,6 +50,7 @@
     },
     "torso_coat": {
       "path": "parts/torso_coat.png",
+      "normalPath": "normals/torso_coat.png",
       "width": 570,
       "height": 589,
       "pivot": [0.50, 0.72],
@@ -53,6 +58,7 @@
     },
     "backpack": {
       "path": "parts/backpack.png",
+      "normalPath": "normals/backpack.png",
       "width": 440,
       "height": 393,
       "pivot": [0.72, 0.35],
@@ -60,6 +66,7 @@
     },
     "satchel": {
       "path": "parts/satchel.png",
+      "normalPath": "normals/satchel.png",
       "width": 302,
       "height": 383,
       "pivot": [0.78, 0.14],
@@ -67,6 +74,7 @@
     },
     "arm_upper": {
       "path": "parts/arm_upper.png",
+      "normalPath": "normals/arm_upper.png",
       "width": 260,
       "height": 576,
       "pivot": [0.52, 0.14],
@@ -74,6 +82,7 @@
     },
     "arm_forearm": {
       "path": "parts/arm_forearm.png",
+      "normalPath": "normals/arm_forearm.png",
       "width": 267,
       "height": 505,
       "pivot": [0.50, 0.15],
@@ -81,6 +90,7 @@
     },
     "hand": {
       "path": "parts/hand.png",
+      "normalPath": "normals/hand.png",
       "width": 316,
       "height": 235,
       "pivot": [0.16, 0.54],
@@ -88,6 +98,7 @@
     },
     "leg_thigh": {
       "path": "parts/leg_thigh.png",
+      "normalPath": "normals/leg_thigh.png",
       "width": 215,
       "height": 529,
       "pivot": [0.50, 0.13],
@@ -95,6 +106,7 @@
     },
     "leg_shin": {
       "path": "parts/leg_shin.png",
+      "normalPath": "normals/leg_shin.png",
       "width": 203,
       "height": 519,
       "pivot": [0.53, 0.14],
@@ -102,6 +114,7 @@
     },
     "boot": {
       "path": "parts/boot_front.png",
+      "normalPath": "normals/boot_front.png",
       "width": 369,
       "height": 362,
       "pivot": [0.32, 0.50],
@@ -109,6 +122,7 @@
     },
     "boot_interior": {
       "path": "parts/boot_interior.png",
+      "normalPath": "normals/boot_interior.png",
       "width": 369,
       "height": 362,
       "pivot": [0.32, 0.50],

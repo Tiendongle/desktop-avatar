@@ -24094,15 +24094,15 @@ ${parts.join("\n")}
         constructor(renderer) {
           this._renderer = renderer;
         }
-        _normalizeOptions(options, defaults = {}) {
+        _normalizeOptions(options, defaults2 = {}) {
           if (options instanceof Container || options instanceof Texture) {
             return {
               target: options,
-              ...defaults
+              ...defaults2
             };
           }
           return {
-            ...defaults,
+            ...defaults2,
             ...options
           };
         }
@@ -35914,8 +35914,8 @@ ${parts.join("\n")}
           this.type = "linear";
           this.colorStops = [];
           let options = ensureGradientOptions(args);
-          const defaults = options.type === "radial" ? _FillGradient2.defaultRadialOptions : _FillGradient2.defaultLinearOptions;
-          options = { ...defaults, ...definedProps(options) };
+          const defaults2 = options.type === "radial" ? _FillGradient2.defaultRadialOptions : _FillGradient2.defaultLinearOptions;
+          options = { ...defaults2, ...definedProps(options) };
           this._textureSize = options.textureSize;
           this._wrapMode = options.wrapMode;
           if (options.type === "radial") {
@@ -43959,8 +43959,10 @@ ${parts.join("\n")}
   };
 
   // node_modules/pixi.js/lib/index.mjs
+  init_Color();
   init_Shader();
   init_UniformGroup();
+  init_RenderTexture();
   init_BufferImageSource();
   init_ImageSource();
   init_Texture();
@@ -43970,6 +43972,268 @@ ${parts.join("\n")}
   init_Sprite();
   init_eventemitter3();
   extensions.add(browserExt, webworkerExt);
+
+  // src/engine/sceneLighting.ts
+  var presets = {
+    Off: { tint: [1, 1, 1], power: 0, smokeTone: [1, 1, 0.98], windowPower: 0, windowGain: 1 },
+    Day: { tint: [1, 1, 1], power: 0.08, smokeTone: [1, 1, 0.98], windowPower: 0, windowGain: 1 },
+    Dusk: { tint: [1, 0.83, 0.68], power: 0.4, smokeTone: [1.22, 0.92, 0.65], windowPower: 0.16, windowGain: 1.056 },
+    Night: { tint: [0.55, 0.68, 0.9], power: 0.8, smokeTone: [0.65, 0.79, 1.15], windowPower: 0.48, windowGain: 1.46 }
+  };
+  var fixedDirection = [-0.7, -0.7, 0.8];
+  var SceneLighting = class {
+    uniforms = new UniformGroup({
+      uTint: { value: new Float32Array([1, 1, 1]), type: "vec3<f32>" },
+      uDirection: { value: new Float32Array(fixedDirection), type: "vec3<f32>" },
+      uRelief: { value: 0, type: "f32" },
+      uRigLightingEnabled: { value: 1, type: "f32" },
+      uSceneViewport: { value: new Float32Array([0, 0, 1]), type: "vec3<f32>" },
+      // Emitter x, y and radius in canonical scene pixels.
+      uEmitter: { value: new Float32Array(3), type: "vec3<f32>" },
+      uLocalPower: { value: 0, type: "f32" },
+      uLanternEmission: { value: 0, type: "f32" },
+      uWindowColor: { value: new Float32Array(3), type: "vec3<f32>" },
+      uWindowPower: { value: 0, type: "f32" },
+      uWindowGain: { value: 1, type: "f32" },
+      uWindow1: { value: new Float32Array(3), type: "vec3<f32>" },
+      uWindow2: { value: new Float32Array(3), type: "vec3<f32>" },
+      uWindow3: { value: new Float32Array(3), type: "vec3<f32>" },
+      uSmokeTone: { value: new Float32Array(3), type: "vec3<f32>" }
+    });
+    windowColors;
+    preset = "Off";
+    lanternEnabled = false;
+    cottageVisible = false;
+    lightTime = 0;
+    constructor(manifest) {
+      this.windowColors = manifest.cottage?.windowColors;
+      this.setPreset("Off", false);
+      const layer = manifest.layers.find((layer2) => layer2.localLight);
+      if (layer?.localLight) {
+        const light = layer.localLight;
+        this.uniforms.uniforms.uEmitter.set([
+          (layer.offsetX ?? 0) + light.offsetX,
+          (layer.offsetY ?? 0) + light.offsetY,
+          light.radius
+        ]);
+      }
+    }
+    setPreset(preset, lantern) {
+      this.preset = preset;
+      this.lanternEnabled = lantern;
+      const u = this.uniforms.uniforms;
+      u.uTint.set(presets[preset].tint);
+      u.uRelief = preset === "Off" ? 0 : 0.85;
+      u.uSmokeTone.set(presets[preset].smokeTone);
+      if (this.windowColors) {
+        const color = new Color(this.windowColors[preset === "Off" ? "Day" : preset]);
+        color.toRgbArray(u.uWindowColor);
+      }
+      this.updateLightLevels();
+    }
+    setCottageVisible(visible) {
+      this.cottageVisible = visible;
+      this.updateLightLevels();
+    }
+    update(dt) {
+      this.lightTime += dt;
+      this.updateLightLevels();
+    }
+    updateLightLevels() {
+      const u = this.uniforms.uniforms;
+      const { power, windowPower, windowGain } = presets[this.preset];
+      const t = this.lightTime;
+      if (this.lanternEnabled && power > 0 && u.uEmitter[2] > 0) {
+        const flicker = 1 + 0.072 * Math.sin(t * 5.9) + 0.051 * Math.sin(t * 9.7 + 0.8) + 0.026 * Math.sin(t * 16.4 + 1.6);
+        u.uLocalPower = power * flicker;
+        u.uLanternEmission = (0.42 + power * 0.58) * flicker;
+      } else {
+        u.uLocalPower = 0;
+        u.uLanternEmission = 0;
+      }
+      const fireplace = this.cottageVisible && this.preset === "Night" ? 1 + 0.12 * Math.sin(t * 1.35 + 0.4) + 0.045 * Math.sin(t * 2.67 + 1.3) : 1;
+      u.uWindowPower = this.cottageVisible ? windowPower * fireplace : 0;
+      u.uWindowGain = windowGain * fireplace;
+    }
+    placeLocalLight(x2, y2) {
+      const emitter = this.uniforms.uniforms.uEmitter;
+      emitter[0] = x2;
+      emitter[1] = y2;
+    }
+    placeWindows(windows, x2, y2, width, height) {
+      const u = this.uniforms.uniforms;
+      for (const [i, light] of [u.uWindow1, u.uWindow2, u.uWindow3].entries()) {
+        const uv = windows[i];
+        light.set(uv ? [x2 + uv[0] * width, y2 + uv[1] * height, height * 0.38] : [0, 0, 0]);
+      }
+    }
+    setDirection(x2 = fixedDirection[0], y2 = fixedDirection[1]) {
+      const direction = this.uniforms.uniforms.uDirection;
+      direction[0] = x2;
+      direction[1] = y2;
+    }
+    setViewport({ offsetX, offsetY, scale }) {
+      this.uniforms.uniforms.uSceneViewport.set([offsetX, offsetY, 1 / Math.max(1e-4, scale)]);
+    }
+    setRigLightingEnabled(enabled) {
+      this.uniforms.uniforms.uRigLightingEnabled = enabled ? 1 : 0;
+    }
+  };
+  function materialResources(material, normal, lighting) {
+    return {
+      uNormal: normal,
+      sceneLighting: lighting.uniforms,
+      materialUniforms: new UniformGroup({
+        uNormalScale: { value: new Float32Array([
+          material.xyStrength ?? 1,
+          (material.xyStrength ?? 1) * material.ySign
+        ]), type: "vec2<f32>" },
+        uResponse: { value: material.response, type: "f32" }
+      })
+    };
+  }
+  var lightingGLSL = `
+uniform highp sampler2D uNormal;
+uniform vec2 uNormalScale;
+uniform float uResponse, uRelief, uLocalPower;
+uniform vec3 uDirection, uTint, uEmitter;
+uniform float uWindowPower;
+uniform vec3 uWindowColor, uWindow1, uWindow2, uWindow3;
+in vec2 vScene;
+
+float lightFalloff(vec3 light) {
+  float falloff = max(0.0, 1.0 - distance(vScene, light.xy) / max(light.z, 0.001));
+  return falloff * falloff;
+}
+
+vec3 lightingFactorForNormal(vec3 n) {
+  float relief = 1.0 + uRelief * uResponse * (max(0.0, dot(n, normalize(uDirection))) - 0.55);
+  vec3 factor = relief * uTint + lightFalloff(uEmitter) * uLocalPower * vec3(1.0, 0.65, 0.28);
+  if (uWindowPower > 0.0) {
+    float glow = lightFalloff(uWindow1) + lightFalloff(uWindow2) + lightFalloff(uWindow3);
+    factor += glow * uWindowPower * uWindowColor;
+  }
+  return factor;
+}
+
+vec3 lightingFactor(vec3 encoded) {
+  vec3 n = encoded * 2.0 - 1.0;
+  return lightingFactorForNormal(normalize(vec3(n.xy * uNormalScale, n.z)));
+}
+`;
+  var sceneVertex = `#version 300 es
+in vec2 aPosition;
+in vec2 aUV;
+out vec2 vUV;
+out vec2 vScene;
+uniform mat3 uProjectionMatrix;
+uniform mat3 uWorldTransformMatrix;
+uniform mat3 uTransformMatrix;
+void main() {
+  vUV = aUV;
+  vScene = aPosition;
+  mat3 mvp = uProjectionMatrix * uWorldTransformMatrix * uTransformMatrix;
+  gl_Position = vec4((mvp * vec3(aPosition, 1.0)).xy, 0.0, 1.0);
+}
+`;
+  function sceneQuad(x2, y2, width, height) {
+    return new MeshGeometry({
+      positions: new Float32Array([x2, y2, x2 + width, y2, x2 + width, y2 + height, x2, y2 + height]),
+      uvs: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3])
+    });
+  }
+  function placeSceneQuad(geometry, x2, y2, width, height) {
+    const positions = geometry.getBuffer("aPosition");
+    positions.data.set([x2, y2, x2 + width, y2, x2 + width, y2 + height, x2, y2 + height]);
+    positions.update();
+  }
+  function litLayer(layer, texture, resources, masks = {}) {
+    const width = layer.width ?? texture.width;
+    const height = layer.height ?? texture.height;
+    const extension = layer.groundExtension;
+    const groundUniforms = extension && new UniformGroup({
+      uGroundExtension: {
+        value: new Float32Array([
+          extension.left / width,
+          extension.right / width,
+          (extension.leftInset ?? 0) / width,
+          (extension.bottomTrim ?? 0) / height
+        ]),
+        type: "vec4<f32>"
+      }
+    });
+    const shader = Shader.from({
+      gl: {
+        vertex: sceneVertex,
+        fragment: `#version 300 es
+        precision highp float;
+        in vec2 vUV;
+        uniform highp sampler2D uDiffuse;
+        ${extension ? "uniform vec4 uGroundExtension;" : ""}
+        ${masks.window ? "uniform highp sampler2D uWindowMask; uniform float uWindowGain;" : ""}
+        ${masks.lantern ? "uniform highp sampler2D uLanternMask; uniform float uLanternEmission;" : ""}
+        out vec4 finalColor;
+        ${lightingGLSL}
+        void main() {
+          vec2 uv = vUV;
+          ${extension ? `
+          float normalXSign = 1.0;
+          float leftEdge = uGroundExtension.z;
+          if (uv.x < leftEdge || uv.x > 1.0) {
+            bool left = uv.x < leftEdge;
+            float span = left ? uGroundExtension.x : uGroundExtension.y;
+            float phase = mod(left ? leftEdge - uv.x : uv.x - 1.0, span * 2.0);
+            float inward = min(phase, span * 2.0 - phase);
+            uv.x = left ? leftEdge + inward : 1.0 - inward;
+            normalXSign = phase < span ? -1.0 : 1.0;
+          }
+          // Ease out the painted alpha taper before it exposes the desktop edge.
+          float bottomTrim = uGroundExtension.w;
+          if (bottomTrim > 0.0) {
+            uv.y -= bottomTrim * smoothstep(1.0 - 3.0 * bottomTrim, 1.0, uv.y);
+          }
+          ` : ""}
+          vec4 diffuse = texture(uDiffuse, uv);
+          vec3 rgb = diffuse.rgb;
+          if (uRelief > 0.0) {
+            vec3 normal = texture(uNormal, uv).rgb;
+            ${extension ? "normal.x = 0.5 + (normal.x - 0.5) * normalXSign;" : ""}
+            rgb *= lightingFactor(normal);
+          }
+          // Pixi uploads premultiplied diffuse pixels. Keep the result within that alpha.
+          ${masks.lantern ? `
+          float flame = clamp(texture(uLanternMask, vUV).a * uLanternEmission, 0.0, 1.0);
+          rgb = mix(rgb, vec3(1.0, 0.72, 0.28) * diffuse.a, flame);
+          ` : ""}
+          vec4 facade = vec4(clamp(rgb, vec3(0.0), vec3(diffuse.a)), diffuse.a);
+          ${masks.window ? `
+          // The seasonal diffuse already contains the translucent glass. Composite the
+          // emissive backing through its own mask, with the facade over the backing.
+          float coverage = texture(uWindowMask, vUV).a;
+          vec3 interior = uWindowColor * uWindowGain;
+          vec4 backing = vec4(interior * coverage, coverage);
+          vec4 litWindow = facade + backing * (1.0 - facade.a);
+          finalColor = vec4(min(litWindow.rgb, vec3(litWindow.a)), litWindow.a);
+          ` : "finalColor = facade;"}
+        }`
+      },
+      resources: {
+        uDiffuse: texture.source,
+        ...resources,
+        ...groundUniforms && { groundUniforms },
+        ...masks.window && { uWindowMask: masks.window },
+        ...masks.lantern && { uLanternMask: masks.lantern }
+      }
+    });
+    const geometry = sceneQuad(
+      layer.offsetX ?? 0,
+      layer.offsetY ?? 0,
+      width,
+      height
+    );
+    return new Mesh({ geometry, shader, texture });
+  }
 
   // src/engine/terrainProfile.ts
   function clamp(v2, min, max) {
@@ -44004,19 +44268,8 @@ ${parts.join("\n")}
     }
   };
   var SceneTerrainProfile = class {
-    points;
-    slopes;
-    canonicalWalkBounds;
-    canonicalPOIs;
-    landingSeat;
-    viewport = {
-      offsetX: 0,
-      offsetY: 0,
-      scale: 1,
-      width: 1240,
-      height: 120
-    };
-    constructor(terrainDef, pointsOfInterest, landingSeat = null) {
+    constructor(terrainDef, pointsOfInterest, landingSeat = null, groundReflection) {
+      this.groundReflection = groundReflection;
       this.points = terrainDef.points.map(([x2, y2]) => [x2, y2]);
       this.canonicalWalkBounds = [...terrainDef.walkBounds];
       this.canonicalPOIs = pointsOfInterest.map((p2) => ({ ...p2 }));
@@ -44030,8 +44283,22 @@ ${parts.join("\n")}
         return l * r <= 0 ? 0 : 2 * l * r / (l + r);
       });
     }
-    setViewport(viewport) {
+    points;
+    slopes;
+    canonicalWalkBounds;
+    canonicalPOIs;
+    landingSeat;
+    groundExtension = 0;
+    viewport = {
+      offsetX: 0,
+      offsetY: 0,
+      scale: 1,
+      width: 1240,
+      height: 120
+    };
+    setViewport(viewport, groundExtension = 0) {
       this.viewport = { ...viewport };
+      this.groundExtension = groundExtension;
     }
     screenToCanonicalX(screenX) {
       const scale = Math.max(1e-4, this.viewport.scale);
@@ -44046,6 +44313,7 @@ ${parts.join("\n")}
     sampleCanonicalY(canonicalX) {
       const pts = this.points;
       if (pts.length === 0) return 0;
+      canonicalX = this.reflectGroundX(canonicalX);
       if (canonicalX <= pts[0][0]) return pts[0][1] + this.getLandingSeatOffset(canonicalX);
       if (canonicalX >= pts[pts.length - 1][0]) {
         return pts[pts.length - 1][1] + this.getLandingSeatOffset(canonicalX);
@@ -44062,6 +44330,18 @@ ${parts.join("\n")}
       const u3 = u2 * u;
       const baseY = (2 * u3 - 3 * u2 + 1) * a[1] + (u3 - 2 * u2 + u) * h * this.slopes[j2 - 1] + (-2 * u3 + 3 * u2) * b[1] + (u3 - u2) * h * this.slopes[j2];
       return baseY + this.getLandingSeatOffset(canonicalX);
+    }
+    reflectGroundX(x2) {
+      if (!this.groundReflection) return x2;
+      const { leftEdge, rightEdge, leftSpan, rightSpan } = this.groundReflection;
+      if (x2 >= leftEdge && x2 <= rightEdge) return x2;
+      const onLeft = x2 < leftEdge;
+      const edge = onLeft ? leftEdge : rightEdge;
+      const span = onLeft ? leftSpan : rightSpan;
+      if (span <= 0) return edge;
+      const phase = Math.abs(x2 - edge) % (2 * span);
+      const inward = Math.min(phase, 2 * span - phase);
+      return edge + (onLeft ? inward : -inward);
     }
     getLandingSeatOffset(canonicalX) {
       if (!this.landingSeat || this.landingSeat.offsetY === 0) return 0;
@@ -44080,8 +44360,8 @@ ${parts.join("\n")}
       return Math.atan2(facing * (yRight - yLeft), 2 * eps);
     }
     getWalkBounds() {
-      const rawMin = this.viewport.offsetX + this.canonicalWalkBounds[0] * this.viewport.scale;
-      const rawMax = this.viewport.offsetX + this.canonicalWalkBounds[1] * this.viewport.scale;
+      const rawMin = this.viewport.offsetX + (this.canonicalWalkBounds[0] - this.groundExtension) * this.viewport.scale;
+      const rawMax = this.viewport.offsetX + (this.canonicalWalkBounds[1] + this.groundExtension) * this.viewport.scale;
       const minX = clamp(rawMin, 16, Math.max(16, this.viewport.width - 16));
       const maxX = clamp(rawMax, minX, Math.max(minX, this.viewport.width - 16));
       return { minX, maxX };
@@ -44090,16 +44370,19 @@ ${parts.join("\n")}
       const bounds = this.getWalkBounds();
       return this.canonicalPOIs.map((poi) => ({
         id: poi.id,
-        x: clamp(this.viewport.offsetX + poi.x * this.viewport.scale, bounds.minX, bounds.maxX),
+        x: clamp(this.viewport.offsetX + this.getPointX(poi) * this.viewport.scale, bounds.minX, bounds.maxX),
         kind: poi.kind,
         weight: poi.weight
       }));
     }
+    getPointX(poi) {
+      return poi.x + this.groundExtension * (poi.extensionOffset ?? 0);
+    }
     drawDebugGuide(graphics) {
       graphics.clear();
       if (this.points.length === 0) return;
-      const minX = this.points[0][0];
-      const maxX = this.points[this.points.length - 1][0];
+      const minX = this.points[0][0] - this.groundExtension;
+      const maxX = this.points[this.points.length - 1][0] + this.groundExtension;
       const step = 4;
       graphics.moveTo(minX, this.sampleCanonicalY(minX));
       for (let x2 = minX + step; x2 <= maxX; x2 += step) {
@@ -44108,146 +44391,376 @@ ${parts.join("\n")}
       graphics.lineTo(maxX, this.sampleCanonicalY(maxX));
       graphics.stroke({ width: 1.5, color: 16763493, alpha: 0.92 });
       for (const poi of this.canonicalPOIs) {
-        const y2 = this.sampleCanonicalY(poi.x);
-        graphics.circle(poi.x, y2, 2.5);
+        const x2 = this.getPointX(poi);
+        graphics.circle(x2, this.sampleCanonicalY(x2), 2.5);
         graphics.fill({ color: 3718648, alpha: 0.9 });
       }
     }
   };
 
+  // src/engine/vendor/cottage-smoke.mjs
+  var defaults = { rate: 4.2, life: 6.5, rise: 43, wind: 8, opacity: 0.36, max: 40, sizeScale: 2.15, turbulence: 1 };
+  var rand = (a, b) => a + Math.random() * (b - a);
+  var ChimneySmoke = class {
+    constructor(options = {}) {
+      this.config = { ...defaults, ...options };
+      this.reset();
+    }
+    reset() {
+      this.particles = [];
+      this.time = 0;
+      this.next = 0;
+    }
+    update(dt, wind = this.config.wind) {
+      const c2 = this.config;
+      dt = Math.max(0, Math.min(dt, 0.1));
+      this.time += dt;
+      this.next -= dt;
+      while (this.next <= 0) {
+        this.next += rand(0.55, 1.45) / c2.rate;
+        if (this.particles.length < c2.max) this.particles.push({ x: rand(-3, 3), y: 0, age: 0, life: c2.life * rand(0.75, 1.2), rise: rand(0.65, 1.35), drift: rand(-8, 8), phase: rand(0, 6.28), spin: rand(-0.55, 0.55), angle: rand(0, 6.28), size: rand(0.72, 1.3), aspect: rand(0.7, 1.3), density: rand(0.65, 1.2), variant: Math.floor(rand(0, 6)) });
+      }
+      for (const p2 of this.particles) {
+        p2.age += dt;
+        const t = Math.min(1, p2.age / p2.life);
+        p2.x += (wind * (0.35 + 0.65 * t) + c2.turbulence * (p2.drift + 12 * Math.sin(p2.phase + p2.age * 1.9) + 7 * Math.sin(this.time * 1.2 + p2.y * 0.04)) * Math.sqrt(t)) * dt;
+        p2.y -= c2.rise * p2.rise * (1 - 0.35 * t) * dt;
+      }
+      this.particles = this.particles.filter((p2) => p2.age < p2.life);
+      return this.particles.map((p2) => {
+        const t = p2.age / p2.life;
+        const size = (16 + 78 * Math.pow(t, 0.8)) * c2.sizeScale * p2.size;
+        return { x: p2.x, y: p2.y, size, width: size * p2.aspect, height: size / p2.aspect, angle: p2.angle + p2.spin * p2.age, variant: p2.variant, alpha: c2.opacity * p2.density * Math.min(1, t * 12) * Math.pow(1 - t, 0.95) };
+      });
+    }
+  };
+  function makeSmokeTextures() {
+    return Array.from({ length: 6 }, (_, i) => {
+      const c2 = document.createElement("canvas");
+      c2.width = c2.height = 96;
+      const g2 = c2.getContext("2d");
+      let seed = 1234 + i * 7919;
+      const r = () => {
+        seed = Math.imul(seed, 1664525) + 1013904223 >>> 0;
+        return seed / 4294967296;
+      };
+      for (let j2 = 0; j2 < 11; j2++) {
+        const a = r() * Math.PI * 2, d = r() * 23, x2 = 48 + Math.cos(a) * d, y2 = 48 + Math.sin(a) * d, rad = 13 + r() * 12;
+        const grad = g2.createRadialGradient(x2, y2, 0, x2, y2, rad);
+        grad.addColorStop(0, "rgba(226,220,207,.38)");
+        grad.addColorStop(0.45, "rgba(226,220,207,.22)");
+        grad.addColorStop(1, "rgba(226,220,207,0)");
+        g2.fillStyle = grad;
+        g2.fillRect(0, 0, 96, 96);
+      }
+      return c2;
+    });
+  }
+
+  // src/engine/cottageSmoke.ts
+  var field = { width: 640, height: 500, originX: 320, originY: 390 };
+  var smokeFragment = `#version 300 es
+precision highp float;
+in vec2 vUV;
+uniform highp sampler2D uDensity;
+uniform vec3 uDirection, uSmokeTone;
+uniform float uRelief, uSmokeLightAmount;
+out vec4 finalColor;
+
+const vec2 fieldSize = vec2(${field.width}.0, ${field.height}.0);
+const vec2 origin = vec2(${field.originX}.0, ${field.originY}.0);
+
+float densityAt(vec2 position) {
+  vec2 uv = position / fieldSize;
+  if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 0.0;
+  return texture(uDensity, uv).a;
+}
+
+void main() {
+  float density = texture(uDensity, vUV).a;
+  if (density == 0.0) discard;
+
+  vec2 position = vUV * fieldSize;
+  vec2 toLight = origin + uDirection.xy * 350.0 - position;
+  float distanceToLight = length(toLight);
+  vec2 lightStep = toLight / max(1.0, distanceToLight) * 20.0;
+  vec2 fixedStep = vec2(-20.0);
+  float attenuation = distanceToLight / 490.0;
+  float amount = uSmokeLightAmount * uRelief / (1.0 + attenuation * attenuation);
+  float fixedDensity = 0.0;
+  float litDensity = 0.0;
+  for (int i = 1; i <= 3; i++) {
+    fixedDensity += densityAt(position + fixedStep * float(i)) / 3.0;
+    litDensity += densityAt(position + lightStep * float(i)) / 3.0;
+  }
+  float upstream = mix(fixedDensity, litDensity, amount);
+  float shadow = min(1.0, upstream * 1.6 + max(0.0, upstream - density) * 0.8) * 0.18;
+  float highlight = max(0.0, density - upstream) * 0.12;
+  vec3 base = vec3(226.0, 220.0, 207.0);
+  vec3 cool = vec3(146.0, 155.0, 163.0);
+  vec3 warm = vec3(249.0, 244.0, 230.0);
+  vec3 rgb = (base + (cool - base) * shadow + (warm - base) * highlight) / 255.0;
+  rgb *= mix(vec3(1.0), uSmokeTone * (0.88 + 0.24 * (1.0 - upstream)), amount);
+  finalColor = vec4(min(rgb, vec3(1.0)) * density, density);
+}
+`;
+  var CottageSmoke = class {
+    mesh;
+    simulation = new ChimneySmoke();
+    particles = new Container();
+    textures = makeSmokeTextures().map((canvas) => Texture.from(canvas));
+    sprites = Array.from({ length: defaults.max }, () => {
+      const sprite = new Sprite();
+      sprite.anchor.set(0.5);
+      sprite.visible = false;
+      this.particles.addChild(sprite);
+      return sprite;
+    });
+    density = RenderTexture.create({ width: field.width, height: field.height, resolution: 0.5 });
+    geometry = sceneQuad(0, 0, 1, 1);
+    dirty = true;
+    constructor(lighting, amount) {
+      const shader = Shader.from({
+        gl: { vertex: sceneVertex, fragment: smokeFragment },
+        resources: {
+          uDensity: this.density.source,
+          sceneLighting: lighting.uniforms,
+          smokeUniforms: new UniformGroup({ uSmokeLightAmount: { value: amount, type: "f32" } })
+        }
+      });
+      this.mesh = new Mesh({ geometry: this.geometry, shader });
+    }
+    place(chimneyX, chimneyY, scale) {
+      placeSceneQuad(
+        this.geometry,
+        chimneyX - field.originX * scale,
+        chimneyY - field.originY * scale,
+        field.width * scale,
+        field.height * scale
+      );
+    }
+    reset() {
+      this.simulation.reset();
+      for (const sprite of this.sprites) sprite.visible = false;
+      this.dirty = true;
+    }
+    update(dt) {
+      const particles = this.simulation.update(dt);
+      for (const [i, sprite] of this.sprites.entries()) {
+        const particle = particles[i];
+        sprite.visible = !!particle;
+        if (!particle) continue;
+        sprite.texture = this.textures[particle.variant];
+        sprite.position.set(field.originX + particle.x, field.originY + particle.y);
+        sprite.setSize(particle.width, particle.height);
+        sprite.rotation = particle.angle;
+        sprite.alpha = particle.alpha;
+      }
+      this.dirty = true;
+    }
+    render(renderer) {
+      if (!this.mesh.visible || !this.dirty) return;
+      renderer.render({ container: this.particles, target: this.density, clear: true });
+      this.dirty = false;
+    }
+  };
+
   // src/engine/types.ts
+  var cottageSeasons = ["spring", "summer", "autumn", "winter"];
+  function sceneTextureVariants(layer) {
+    return layer.textureVariants ?? layer.groundExtension?.textureVariants ?? [];
+  }
   function sceneAssetPaths(manifest) {
     const paths = /* @__PURE__ */ new Set();
     for (const layer of manifest.layers) {
       paths.add(layer.path);
       if (layer.material) paths.add(layer.material.normalPath);
+      if (layer.lantern) paths.add(layer.lantern.emissionMaskPath);
+      for (const variant of sceneTextureVariants(layer)) {
+        paths.add(variant.path);
+        paths.add(variant.normalPath);
+      }
     }
     for (const water of manifest.waterRegions) {
       paths.add(water.texturePath);
       paths.add(water.maskPath);
       if (water.material) paths.add(water.material.normalPath);
     }
+    for (const season of Object.values(manifest.cottage?.seasons ?? {})) {
+      paths.add(season.path);
+      paths.add(season.material.normalPath);
+      paths.add(season.windowMaskPath);
+    }
     return paths;
   }
 
-  // src/engine/sceneLighting.ts
-  var presets = {
-    Off: { tint: [1, 1, 1], power: 0 },
-    Day: { tint: [1, 1, 1], power: 0.08 },
-    Dusk: { tint: [1, 0.83, 0.68], power: 0.4 },
-    Night: { tint: [0.55, 0.68, 0.9], power: 0.8 }
-  };
-  var fixedDirection = [-0.7, -0.7, 0.8];
-  var SceneLighting = class {
-    uniforms = new UniformGroup({
-      uTint: { value: new Float32Array([1, 1, 1]), type: "vec3<f32>" },
-      uDirection: { value: new Float32Array(fixedDirection), type: "vec3<f32>" },
-      uRelief: { value: 0, type: "f32" },
-      // Emitter x, y and radius in canonical scene pixels.
-      uEmitter: { value: new Float32Array(3), type: "vec3<f32>" },
-      uLocalPower: { value: 0, type: "f32" }
-    });
-    constructor(manifest) {
-      const layer = manifest.layers.find((layer2) => layer2.localLight);
-      if (layer?.localLight) {
-        const light = layer.localLight;
-        this.uniforms.uniforms.uEmitter.set([
-          (layer.offsetX ?? 0) + light.offsetX,
-          (layer.offsetY ?? 0) + light.offsetY,
-          light.radius
-        ]);
+  // src/engine/cottage.ts
+  var edgeMargin = 8;
+  var Cottage = class {
+    constructor(def, lighting, terrain, sceneWidth, bitmaps, loadMaterial) {
+      this.def = def;
+      this.lighting = lighting;
+      this.terrain = terrain;
+      this.sceneWidth = sceneWidth;
+      this.smoke = new CottageSmoke(lighting, def.smokeLightAmount);
+      this.container.addChild(this.smoke.mesh);
+      const textures = /* @__PURE__ */ new Map();
+      const textureFor = (bitmap) => {
+        let texture = textures.get(bitmap);
+        if (!texture) {
+          texture = Texture.from(bitmap);
+          textures.set(bitmap, texture);
+        }
+        return texture;
+      };
+      for (const season of cottageSeasons) {
+        const entry = def.seasons[season];
+        const diffuse = bitmaps.get(entry.path);
+        const mask = bitmaps.get(entry.windowMaskPath);
+        if (!diffuse || !mask || diffuse.width !== mask.width || diffuse.height !== mask.height) {
+          throw new Error(`Cottage window mask must match its diffuse: ${season}`);
+        }
+        const facade = litLayer(
+          { id: season, path: entry.path, plane: "background", zIndex: 0 },
+          textureFor(diffuse),
+          loadMaterial(entry.material, diffuse),
+          { window: textureFor(mask).source }
+        );
+        this.facades.set(season, facade);
+        this.container.addChild(facade);
       }
+      this.setAppearance(this.season, true, true);
     }
-    setPreset(preset, lantern) {
-      const u = this.uniforms.uniforms;
-      u.uTint.set(presets[preset].tint);
-      u.uRelief = preset === "Off" ? 0 : 0.85;
-      u.uLocalPower = lantern && u.uEmitter[2] > 0 ? presets[preset].power : 0;
+    container = new Container();
+    smoke;
+    facades = /* @__PURE__ */ new Map();
+    season = "summer";
+    showSmoke = true;
+    height = 0;
+    groundExtension = 0;
+    setAppearance(season, visible, showSmoke) {
+      const seasonChanged = season !== this.season;
+      if (seasonChanged || showSmoke !== this.showSmoke || visible !== this.container.visible) {
+        this.smoke.reset();
+      }
+      this.season = season;
+      this.showSmoke = showSmoke;
+      this.container.visible = visible;
+      this.smoke.mesh.visible = showSmoke;
+      for (const [key, facade] of this.facades) facade.visible = key === season;
+      this.lighting.setCottageVisible(visible);
+      if (seasonChanged && this.height > 0) this.place(this.height);
     }
-    setDirection(x2 = fixedDirection[0], y2 = fixedDirection[1]) {
-      const direction = this.uniforms.uniforms.uDirection;
-      direction[0] = x2;
-      direction[1] = y2;
+    place(requestedHeight, groundExtension = this.groundExtension) {
+      this.height = requestedHeight;
+      this.groundExtension = groundExtension;
+      const variant = this.def.seasons[this.season];
+      const facade = this.facades.get(this.season);
+      const aspect = facade.texture.width / facade.texture.height;
+      const width = Math.min(requestedHeight * aspect, this.sceneWidth - 2 * edgeMargin);
+      const height = width / aspect;
+      const anchorOffsetX = width * variant.groundAnchor[0];
+      const groundX = this.def.groundX + groundExtension * (this.def.extensionOffset ?? 0);
+      const left = edgeMargin - groundExtension;
+      const right = this.sceneWidth + groundExtension - edgeMargin;
+      const x2 = Math.max(left, Math.min(groundX - anchorOffsetX, right - width));
+      const y2 = this.terrain.sampleCanonicalY(x2 + anchorOffsetX) - height * variant.groundAnchor[1];
+      placeSceneQuad(facade.geometry, x2, y2, width, height);
+      this.lighting.placeWindows(variant.windows, x2, y2, width, height);
+      this.smoke.place(x2 + width * variant.chimneyUV[0], y2 + height * variant.chimneyUV[1], width / 512);
+    }
+    update(dt) {
+      if (this.container.visible && this.showSmoke) this.smoke.update(dt);
+    }
+    renderEffects(renderer) {
+      if (this.container.visible) this.smoke.render(renderer);
     }
   };
-  function materialResources(material, normal, lighting) {
-    return {
-      uNormal: new ImageSource({ resource: normal, alphaMode: "no-premultiply-alpha" }),
-      sceneLighting: lighting.uniforms,
-      materialUniforms: new UniformGroup({
-        uNormalScale: { value: new Float32Array([
-          material.xyStrength ?? 1,
-          (material.xyStrength ?? 1) * material.ySign
-        ]), type: "vec2<f32>" },
-        uResponse: { value: material.response, type: "f32" }
-      })
-    };
-  }
-  var lightingGLSL = `
-uniform highp sampler2D uNormal;
-uniform vec2 uNormalScale;
-uniform float uResponse, uRelief, uLocalPower;
-uniform vec3 uDirection, uTint, uEmitter;
-in vec2 vScene;
 
-vec3 lightingFactor(vec3 encoded) {
-  vec3 n = encoded * 2.0 - 1.0;
-  n = normalize(vec3(n.xy * uNormalScale, n.z));
-  float relief = 1.0 + uRelief * uResponse * (max(0.0, dot(n, normalize(uDirection))) - 0.55);
-  float falloff = max(0.0, 1.0 - distance(vScene, uEmitter.xy) / max(uEmitter.z, 0.001));
-  return relief * uTint + falloff * falloff * uLocalPower * vec3(1.0, 0.65, 0.28);
-}
-`;
-  var sceneVertex = `#version 300 es
-in vec2 aPosition;
-in vec2 aUV;
-out vec2 vUV;
-out vec2 vScene;
-uniform mat3 uProjectionMatrix;
-uniform mat3 uWorldTransformMatrix;
-uniform mat3 uTransformMatrix;
-void main() {
-  vUV = aUV;
-  vScene = aPosition;
-  mat3 mvp = uProjectionMatrix * uWorldTransformMatrix * uTransformMatrix;
-  gl_Position = vec4((mvp * vec3(aPosition, 1.0)).xy, 0.0, 1.0);
-}
-`;
-  function sceneQuad(x2, y2, width, height) {
-    return new MeshGeometry({
-      positions: new Float32Array([x2, y2, x2 + width, y2, x2 + width, y2 + height, x2, y2 + height]),
-      uvs: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]),
-      indices: new Uint32Array([0, 1, 2, 0, 2, 3])
-    });
-  }
-  function litLayer(layer, texture, resources) {
-    const shader = Shader.from({
-      gl: {
-        vertex: sceneVertex,
-        fragment: `#version 300 es
-        precision highp float;
-        in vec2 vUV;
-        uniform highp sampler2D uDiffuse;
-        out vec4 finalColor;
-        ${lightingGLSL}
-        void main() {
-          vec4 diffuse = texture(uDiffuse, vUV);
-          vec3 rgb = diffuse.rgb;
-          if (uRelief > 0.0) rgb *= lightingFactor(texture(uNormal, vUV).rgb);
-          // Pixi uploads premultiplied diffuse pixels. Keep the result within that alpha.
-          finalColor = vec4(clamp(rgb, vec3(0.0), vec3(diffuse.a)), diffuse.a);
-        }`
-      },
-      resources: { uDiffuse: texture.source, ...resources }
-    });
-    const geometry = sceneQuad(
-      layer.offsetX ?? 0,
-      layer.offsetY ?? 0,
-      layer.width ?? texture.width,
-      layer.height ?? texture.height
-    );
-    return new Mesh({ geometry, shader });
-  }
+  // src/engine/sceneLantern.ts
+  var SceneLantern = class {
+    constructor(mesh, layer, lighting, gripUV, emitter) {
+      this.mesh = mesh;
+      this.layer = layer;
+      this.lighting = lighting;
+      this.gripUV = gripUV;
+      this.emitter = emitter;
+      this.width = layer.width ?? mesh.texture.width;
+      this.height = layer.height ?? mesh.texture.height;
+      this.x = layer.offsetX ?? 0;
+      this.y = layer.offsetY ?? 0;
+    }
+    handLayer = new Container();
+    groundSlot;
+    width;
+    height;
+    x;
+    y;
+    scale = 1;
+    placedByFern = false;
+    viewport = { offsetX: 0, offsetY: 0, scale: 1 };
+    get carried() {
+      return this.groundSlot !== void 0;
+    }
+    get screenX() {
+      return this.viewport.offsetX + (this.x + this.width * this.scale * 0.5) * this.viewport.scale;
+    }
+    setViewport(viewport, terrain, groundExtension) {
+      this.viewport = viewport;
+      this.handLayer.position.set(viewport.offsetX, viewport.offsetY);
+      this.handLayer.scale.set(viewport.scale);
+      if (this.carried) return;
+      const homeX = (this.layer.offsetX ?? 0) + this.width / 2;
+      const targetX = this.placedByFern ? this.x + this.width / 2 : homeX + groundExtension * (this.layer.meadowPlacement?.extensionOffset ?? 0);
+      const { minX, maxX } = terrain.getWalkBounds();
+      const clampedX = Math.max(terrain.screenToCanonicalX(minX), Math.min(terrain.screenToCanonicalX(maxX), targetX));
+      if (this.placedByFern && targetX === clampedX) return;
+      const y2 = terrain.sampleCanonicalY(clampedX) - this.height;
+      const homeInset = this.placedByFern ? 0 : (this.layer.offsetY ?? 0) + this.height - terrain.sampleCanonicalY(homeX);
+      this.place(clampedX - this.width / 2, y2 + homeInset, 1);
+    }
+    hitTest(screenX, screenY) {
+      const { offsetX, offsetY, scale } = this.viewport;
+      const padding = 3;
+      const x2 = (screenX - offsetX) / scale - this.x;
+      const y2 = (screenY - offsetY) / scale - this.y;
+      return x2 >= -padding && x2 <= this.width * this.scale + padding && y2 >= -padding && y2 <= this.height * this.scale + padding;
+    }
+    pickUp(actorLayer) {
+      const parent = this.mesh.parent;
+      if (this.carried || !parent) return;
+      this.groundSlot = { parent, index: parent.getChildIndex(this.mesh) };
+      actorLayer.addChild(this.handLayer);
+      this.handLayer.addChild(this.mesh);
+    }
+    holdAtHand(screenX, screenY, fernHeight) {
+      if (!this.carried) return;
+      const { offsetX, offsetY, scale } = this.viewport;
+      const carryScale = Math.min(1, fernHeight * 0.38 / (this.height * scale));
+      this.place(
+        (screenX - offsetX) / scale - this.gripUV[0] * this.width * carryScale,
+        (screenY - offsetY) / scale - this.gripUV[1] * this.height * carryScale,
+        carryScale
+      );
+    }
+    setDown(centerX, groundY) {
+      if (!this.groundSlot) return;
+      const { parent, index } = this.groundSlot;
+      parent.addChildAt(this.mesh, Math.min(index, parent.children.length));
+      this.handLayer.removeFromParent();
+      this.groundSlot = void 0;
+      this.placedByFern = true;
+      this.place(centerX - this.width * 0.5, groundY - this.height, 1);
+    }
+    place(x2, y2, scale) {
+      if (this.x === x2 && this.y === y2 && this.scale === scale) return;
+      this.x = x2;
+      this.y = y2;
+      this.scale = scale;
+      placeSceneQuad(this.mesh.geometry, x2, y2, this.width * scale, this.height * scale);
+      this.lighting.placeLocalLight(x2 + this.emitter.offsetX * scale, y2 + this.emitter.offsetY * scale);
+    }
+  };
 
   // src/engine/waterShader.ts
   var waterFragment = (lit) => `#version 300 es
@@ -44283,15 +44796,16 @@ vec3 sampleWater(highp sampler2D source, vec2 position, ivec2 size) {
 
 void main(void) {
   ivec2 region = textureSize(uMaskBankTex, 0);
-  ivec2 pixel = min(ivec2(vUV * vec2(region)), region - 1);
-  vec2 maskBank = texelFetch(uMaskBankTex, pixel, 0).rg;
+  vec2 maskBank = texture(uMaskBankTex, vUV).rg;
   float alpha = maskBank.r;
   if (alpha == 0.0) {
     discard;
   }
 
-  float x = float(pixel.x);
-  float y = float(pixel.y);
+  // Match the handoff at logical pixel centers and interpolate the ripples between them.
+  vec2 pixel = clamp(vUV * vec2(region) - 0.5, vec2(0.0), vec2(region - 1));
+  float x = pixel.x;
+  float y = pixel.y;
   float depth = y / max(1.0, float(region.y - 1));
   float spread = 1.5 + depth * 0.7;
 
@@ -44391,7 +44905,7 @@ void main(void) {
     static buildMaskBankSource(def, maskBitmap) {
       const { x: roiX, y: roiY, width, height } = def.roi;
       const maskPixels = _WaterSurface.readPixels(maskBitmap, roiX, roiY, width, height);
-      const maskBank = new Float32Array(width * height * 2);
+      const maskBank = new Uint8Array(width * height * 4);
       const falloff = Math.max(1, def.bankFalloffPx);
       for (let y2 = 0; y2 < height; y2++) {
         const rowStart = y2 * width;
@@ -44400,7 +44914,8 @@ void main(void) {
         for (let x2 = 0; x2 < width; x2++) {
           const pixel = rowStart + x2;
           const value = maskPixels[pixel * 4];
-          maskBank[pixel * 2] = value / 255;
+          maskBank[pixel * 4] = value;
+          maskBank[pixel * 4 + 3] = 255;
           if (value > 127) {
             left = Math.min(left, x2);
             right = x2;
@@ -44408,16 +44923,16 @@ void main(void) {
         }
         for (let x2 = left; x2 <= right; x2++) {
           const distance = Math.min(x2 - left, right - x2);
-          maskBank[(rowStart + x2) * 2 + 1] = Math.exp(-distance / falloff);
+          maskBank[(rowStart + x2) * 4 + 1] = Math.round(255 * Math.exp(-distance / falloff));
         }
       }
       return new BufferImageSource({
         resource: maskBank,
         width,
         height,
-        format: "rg32float",
+        format: "rgba8unorm",
         alphaMode: "no-premultiply-alpha",
-        scaleMode: "nearest"
+        scaleMode: "linear"
       });
     }
     update(dt, paused) {
@@ -44438,6 +44953,7 @@ void main(void) {
 
   // src/engine/sceneRenderer.ts
   var MAX_DESKTOP_SCALE = 1.85;
+  var TEXTURE_HEADROOM = 1.15;
   async function decodeImageBitmap(bytes, assetPath, normalMap) {
     if (!bytes) {
       throw new Error(`Missing PNG buffer for scene asset: ${assetPath}`);
@@ -44452,8 +44968,13 @@ void main(void) {
     return bitmap;
   }
   var SceneRenderer = class _SceneRenderer {
-    constructor(manifest, terrain, backItems, frontItems, waterSurfaces, lighting) {
+    constructor(manifest, terrain, backItems, frontItems, waterSurfaces, lighting, cottage, lantern, groundLayers, meadowLayers, variantLayers) {
       this.lighting = lighting;
+      this.cottage = cottage;
+      this.lantern = lantern;
+      this.groundLayers = groundLayers;
+      this.meadowLayers = meadowLayers;
+      this.variantLayers = variantLayers;
       this.manifest = manifest;
       this.terrain = terrain;
       this.waterSurfaces = waterSurfaces;
@@ -44482,6 +45003,7 @@ void main(void) {
     waterSurfaces = [];
     debugGraphics = new Graphics();
     environmentVisible = true;
+    groundExtensionWidth = 0;
     viewport = {
       offsetX: 0,
       offsetY: 0,
@@ -44489,10 +45011,18 @@ void main(void) {
       width: 1240,
       height: 120
     };
-    static async load(bundle) {
+    static async load(bundle, lighting = new SceneLighting(bundle.manifest)) {
       const { manifest, assetBuffers } = bundle;
-      const normalPaths = new Set([...manifest.layers, ...manifest.waterRegions].map((item) => item.material?.normalPath));
-      const lighting = new SceneLighting(manifest);
+      const normalPaths = new Set([
+        ...manifest.layers,
+        ...manifest.waterRegions,
+        ...Object.values(manifest.cottage?.seasons ?? {})
+      ].map((item) => item.material?.normalPath));
+      for (const layer of manifest.layers) {
+        for (const variant of sceneTextureVariants(layer)) {
+          normalPaths.add(variant.normalPath);
+        }
+      }
       const decoded = await Promise.all(
         [...sceneAssetPaths(manifest)].map(async (assetPath) => {
           const bitmap = await decodeImageBitmap(assetBuffers[assetPath], assetPath, normalPaths.has(assetPath));
@@ -44500,13 +45030,20 @@ void main(void) {
         })
       );
       const bitmaps = new Map(decoded);
-      const loadMaterial = (material, diffuse) => {
-        const normal = bitmaps.get(material.normalPath);
+      const normalSources = /* @__PURE__ */ new Map();
+      const loadNormal = (normalPath, diffuse) => {
+        const normal = bitmaps.get(normalPath);
         if (!normal || normal.width !== diffuse.width || normal.height !== diffuse.height) {
-          throw new Error(`Normal map must match diffuse dimensions: ${material.normalPath}`);
+          throw new Error(`Normal map must match diffuse dimensions: ${normalPath}`);
         }
-        return materialResources(material, normal, lighting);
+        let source3 = normalSources.get(normalPath);
+        if (!source3) {
+          source3 = new ImageSource({ resource: normal, alphaMode: "no-premultiply-alpha" });
+          normalSources.set(normalPath, source3);
+        }
+        return source3;
       };
+      const loadMaterial = (material, diffuse) => materialResources(material, loadNormal(material.normalPath, diffuse), lighting);
       const planeRank = (plane) => {
         if (plane === "background") return 0;
         if (plane === "midground_back") return 1e3;
@@ -44515,6 +45052,9 @@ void main(void) {
       const backItems = [];
       const frontItems = [];
       const waterSurfaces = [];
+      const groundLayers = [];
+      const meadowLayers = [];
+      const variantLayers = [];
       for (const waterDef of manifest.waterRegions) {
         const waterBitmap = bitmaps.get(waterDef.texturePath);
         const maskBitmap = bitmaps.get(waterDef.maskPath);
@@ -44530,19 +45070,85 @@ void main(void) {
           display: surface.mesh
         });
       }
-      let landingSeat = null;
-      for (const layerDef of manifest.layers) {
+      const landingSeat = manifest.layers.filter((layer) => layer.deckLandingSeat).at(-1)?.deckLandingSeat ?? null;
+      const groundLayer = manifest.layers.find((layer) => layer.material && layer.groundExtension);
+      const extension = groundLayer?.groundExtension;
+      const groundX = groundLayer?.offsetX ?? 0;
+      const groundWidth = groundLayer ? groundLayer.width ?? bitmaps.get(groundLayer.path).width : manifest.canonicalSize.width;
+      const terrain = new SceneTerrainProfile(manifest.terrain, manifest.pointsOfInterest, landingSeat, extension && {
+        leftEdge: groundX + (extension.leftInset ?? 0),
+        rightEdge: groundX + groundWidth,
+        leftSpan: extension.left,
+        rightSpan: extension.right
+      });
+      const fillerLayers = (manifest.meadowFiller ?? []).map((filler, index) => {
+        const source3 = manifest.layers.find((layer) => layer.id === filler.source);
+        const bitmap = source3 && bitmaps.get(source3.path);
+        if (!source3?.material || !bitmap || source3.lantern || source3.groundExtension || source3.deckLandingSeat) {
+          throw new Error(`Invalid meadow filler source: ${filler.source}`);
+        }
+        const width = source3.width ?? bitmap.width;
+        const height = source3.height ?? bitmap.height;
+        const sourceX = (source3.offsetX ?? 0) + width / 2;
+        const groundOffset = filler.groundOffset ?? (source3.offsetY ?? 0) + height - terrain.sampleCanonicalY(sourceX);
+        return {
+          ...source3,
+          id: `meadow-filler-${index}`,
+          plane: filler.plane ?? source3.plane,
+          zIndex: filler.zIndex ?? source3.zIndex,
+          width: width * filler.scale,
+          height: height * filler.scale,
+          offsetX: filler.x - width * filler.scale / 2,
+          offsetY: terrain.sampleCanonicalY(filler.x) + (groundOffset - height) * filler.scale,
+          meadowPlacement: { extensionOffset: filler.extensionOffset, minExtension: filler.minExtension }
+        };
+      });
+      let lantern;
+      for (const layerDef of [...manifest.layers, ...fillerLayers]) {
         const bitmap = bitmaps.get(layerDef.path);
         if (!bitmap) {
           throw new Error(`Missing texture for layer: ${layerDef.id}`);
         }
-        if (layerDef.deckLandingSeat) {
-          landingSeat = layerDef.deckLandingSeat;
-        }
         const texture = Texture.from(bitmap);
         let display;
         if (layerDef.material) {
-          display = litLayer(layerDef, texture, loadMaterial(layerDef.material, bitmap));
+          const material = loadMaterial(layerDef.material, bitmap);
+          if (layerDef.lantern && layerDef.localLight) {
+            const mask = bitmaps.get(layerDef.lantern.emissionMaskPath);
+            if (!mask || mask.width !== bitmap.width || mask.height !== bitmap.height) {
+              throw new Error(`Lantern emission map must match diffuse dimensions: ${layerDef.id}`);
+            }
+            const mesh = litLayer(layerDef, texture, material, { lantern: Texture.from(mask).source });
+            lantern = new SceneLantern(mesh, layerDef, lighting, layerDef.lantern.gripUV, layerDef.localLight);
+            display = mesh;
+          } else {
+            const mesh = litLayer(layerDef, texture, material);
+            display = mesh;
+            const width = layerDef.width ?? texture.width;
+            const height = layerDef.height ?? texture.height;
+            const variants = sceneTextureVariants(layerDef);
+            if (variants.length > 0) {
+              const textures = [{ density: texture.width / width, texture, normal: material.uNormal }];
+              for (const variant of variants) {
+                const diffuse = bitmaps.get(variant.path);
+                if (!diffuse || diffuse.width * bitmap.height !== diffuse.height * bitmap.width) {
+                  throw new Error(`Texture variant must match source proportions: ${variant.path}`);
+                }
+                textures.push({
+                  density: diffuse.width / width,
+                  texture: Texture.from(diffuse),
+                  normal: loadNormal(variant.normalPath, diffuse)
+                });
+              }
+              textures.sort((a, b) => a.density - b.density);
+              variantLayers.push({ mesh, textures });
+            }
+            if (layerDef.groundExtension) groundLayers.push({ layer: layerDef, mesh, width, height });
+            if (layerDef.meadowPlacement) {
+              mesh.visible = (layerDef.meadowPlacement.minExtension ?? 0) <= 0;
+              meadowLayers.push({ layer: layerDef, mesh, width, height });
+            }
+          }
         } else {
           const sprite = new Sprite(texture);
           sprite.position.set(layerDef.offsetX ?? 0, layerDef.offsetY ?? 0);
@@ -44555,14 +45161,32 @@ void main(void) {
           display
         });
       }
-      const terrain = new SceneTerrainProfile(
-        manifest.terrain,
-        manifest.pointsOfInterest,
-        landingSeat
+      const cottage = manifest.cottage && new Cottage(
+        manifest.cottage,
+        lighting,
+        terrain,
+        manifest.canonicalSize.width,
+        bitmaps,
+        loadMaterial
       );
-      return new _SceneRenderer(manifest, terrain, backItems, frontItems, waterSurfaces, lighting);
+      if (cottage) {
+        backItems.push({ sortKey: planeRank("midground_back"), display: cottage.container });
+      }
+      return new _SceneRenderer(
+        manifest,
+        terrain,
+        backItems,
+        frontItems,
+        waterSurfaces,
+        lighting,
+        cottage,
+        lantern,
+        groundLayers,
+        meadowLayers,
+        variantLayers
+      );
     }
-    resize(canvasWidth, canvasHeight) {
+    resize(canvasWidth, canvasHeight, fernHeight, pixelRatio = 1) {
       const canonicalW = this.manifest.canonicalSize.width;
       const canonicalH = this.manifest.canonicalSize.height;
       const rawScale = canvasWidth / canonicalW;
@@ -44576,11 +45200,52 @@ void main(void) {
         width: canvasWidth,
         height: canvasHeight
       };
+      this.lighting.setViewport(this.viewport);
       for (const container of [this.backContainer, this.frontContainer, this.debugContainer]) {
         container.position.set(offsetX, offsetY);
         container.scale.set(scale, scale);
       }
-      this.terrain.setViewport(this.viewport);
+      const renderDensity = scale * pixelRatio;
+      const textureDensity = renderDensity <= 1 ? renderDensity : renderDensity * TEXTURE_HEADROOM;
+      for (const { mesh, textures } of this.variantLayers) {
+        const match = textures.find((texture) => texture.density >= textureDensity) ?? textures[textures.length - 1];
+        if (mesh.texture === match.texture) continue;
+        mesh.texture = match.texture;
+        mesh.shader.resources.uDiffuse = match.texture.source;
+        mesh.shader.resources.uNormal = match.normal;
+      }
+      const groundExtension = this.groundLayers.length > 0 && scale > 0 ? offsetX / scale : 0;
+      if (groundExtension !== this.groundExtensionWidth) {
+        this.groundExtensionWidth = groundExtension;
+        for (const { layer, mesh, width, height } of this.groundLayers) {
+          placeSceneQuad(
+            mesh.geometry,
+            (layer.offsetX ?? 0) - groundExtension,
+            layer.offsetY ?? 0,
+            width + 2 * groundExtension,
+            height
+          );
+          const uv = mesh.geometry.getBuffer("aUV");
+          const inset = groundExtension / width;
+          uv.data.set([-inset, 0, 1 + inset, 0, 1 + inset, 1, -inset, 1]);
+          uv.update();
+        }
+        for (const { layer, mesh, width, height } of this.meadowLayers) {
+          const { extensionOffset, minExtension = 0 } = layer.meadowPlacement;
+          mesh.visible = groundExtension >= minExtension;
+          if (!mesh.visible) continue;
+          const x2 = layer.offsetX ?? 0;
+          const shift = groundExtension * extensionOffset;
+          const slopeOffset = this.terrain.sampleCanonicalY(x2 + width / 2 + shift) - this.terrain.sampleCanonicalY(x2 + width / 2);
+          placeSceneQuad(mesh.geometry, x2 + shift, (layer.offsetY ?? 0) + slopeOffset, width, height);
+        }
+      }
+      this.terrain.setViewport(this.viewport, groundExtension);
+      this.lantern?.setViewport(this.viewport, this.terrain, groundExtension);
+      if (this.manifest.cottage && scale > 0) {
+        const height = fernHeight === void 0 ? canonicalH * this.manifest.recommendedAvatarHeightRatio : fernHeight / scale;
+        this.cottage?.place(height * this.manifest.cottage.heightInFernHeights, groundExtension);
+      }
       if (this.debugContainer.visible) {
         this.terrain.drawDebugGuide(this.debugGraphics);
       }
@@ -44599,9 +45264,20 @@ void main(void) {
       for (const water of this.waterSurfaces) {
         water.update(dt, paused);
       }
+      if (!paused) {
+        this.lighting.update(dt);
+        this.cottage?.update(dt);
+      }
+    }
+    renderEffects(renderer) {
+      if (this.environmentVisible) this.cottage?.renderEffects(renderer);
+    }
+    setCottage(season, visible, smoke) {
+      this.cottage?.setAppearance(season, visible, smoke);
     }
     setEnvironmentVisible(visible) {
       this.environmentVisible = visible;
+      this.lighting.setRigLightingEnabled(visible);
       this.backContainer.visible = visible;
       this.frontContainer.visible = visible;
       if (!visible) {
@@ -44623,6 +45299,12 @@ void main(void) {
     }
     setLightDirection(x2, y2) {
       this.lighting.setDirection(x2, y2);
+    }
+    putLanternDown(screenX) {
+      if (!this.lantern?.carried) return;
+      const { minX, maxX } = this.terrain.getWalkBounds();
+      const x2 = this.terrain.screenToCanonicalX(Math.min(maxX, Math.max(minX, screenX)));
+      this.lantern.setDown(x2, this.terrain.sampleCanonicalY(x2));
     }
     setDebugVisible(visible) {
       this.debugContainer.visible = visible;
@@ -44690,6 +45372,60 @@ void main(void) {
     };
   }
 
+  // src/rig/rigLighting.ts
+  var rigVertex = `#version 300 es
+in vec2 aPosition;
+in vec2 aUV;
+out vec2 vUV;
+out vec2 vScene;
+out vec4 vColor;
+uniform mat3 uProjectionMatrix, uWorldTransformMatrix, uTransformMatrix;
+uniform vec4 uColor, uWorldColorAlpha;
+uniform vec3 uSceneViewport;
+void main() {
+  vec3 world = uWorldTransformMatrix * uTransformMatrix * vec3(aPosition, 1.0);
+  vUV = aUV;
+  vScene = (world.xy - uSceneViewport.xy) * uSceneViewport.z;
+  vColor = uColor * uWorldColorAlpha;
+  gl_Position = vec4((uProjectionMatrix * world).xy, 0.0, 1.0);
+}
+`;
+  var rigFragment = `#version 300 es
+precision highp float;
+in vec2 vUV;
+in vec4 vColor;
+uniform highp sampler2D uDiffuse;
+uniform float uRigLightingEnabled;
+out vec4 finalColor;
+${lightingGLSL}
+void main() {
+  vec4 diffuse = texture(uDiffuse, vUV) * vColor;
+  if (uRigLightingEnabled > 0.0 && uRelief > 0.0) {
+    vec2 uvDx = dFdx(vUV);
+    vec2 uvDy = dFdy(vUV);
+    vec2 sceneDx = dFdx(vScene);
+    vec2 sceneDy = dFdy(vScene);
+    float handedness = uvDx.x * uvDy.y >= uvDx.y * uvDy.x ? 1.0 : -1.0;
+    vec2 tangent = normalize(handedness * (sceneDx * uvDy.y - sceneDy * uvDx.y));
+    vec2 bitangent = normalize(handedness * (sceneDy * uvDx.x - sceneDx * uvDy.x));
+    vec3 n = texture(uNormal, vUV).rgb * 2.0 - 1.0;
+    vec2 normalXY = mat2(tangent, bitangent) * (n.xy * uNormalScale);
+    diffuse.rgb *= lightingFactorForNormal(normalize(vec3(normalXY, n.z)));
+  }
+  finalColor = vec4(clamp(diffuse.rgb, vec3(0.0), vec3(diffuse.a)), diffuse.a);
+}
+`;
+  function litRigMesh(geometry, texture, normal, lighting) {
+    const shader = Shader.from({
+      gl: { vertex: rigVertex, fragment: rigFragment },
+      resources: {
+        uDiffuse: texture.source,
+        ...materialResources({ response: 0.58, ySign: 1 }, normal, lighting)
+      }
+    });
+    return new Mesh({ geometry, texture, shader });
+  }
+
   // src/rig/skeletonRig.ts
   var DEG_TO_RAD2 = Math.PI / 180;
   var SCARF_MESH_ROWS = 12;
@@ -44705,6 +45441,11 @@ void main(void) {
     [179, 113]
     // toe tip lug
   ];
+  function decodePartBitmap(bytes, options) {
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    return createImageBitmap(new Blob([copy], { type: "image/png" }), options);
+  }
   var SkeletonRig = class _SkeletonRig {
     container = new Container();
     bodyContainer = new Container();
@@ -44715,7 +45456,7 @@ void main(void) {
     springs = /* @__PURE__ */ new Map();
     contactShadow = new Graphics();
     scarfMesh = null;
-    constructor(manifest, textures) {
+    constructor(manifest, textures, lighting) {
       this.manifest = manifest;
       this.contactShadow.ellipse(0, -2, 210, 38);
       this.contactShadow.fill({ color: 1774866, alpha: 0.12 });
@@ -44739,7 +45480,7 @@ void main(void) {
       const sortedSlots = [...manifest.slots].sort((a, b) => a.zIndex - b.zIndex);
       for (const slot of sortedSlots) {
         const part = manifest.parts[slot.part];
-        const texture = textures[slot.part];
+        const { diffuse: texture, normal } = textures[slot.part];
         if (slot.name === "scarf_tails") {
           const left = -part.width * part.pivot[0] * part.defaultScale;
           const right = part.width * (1 - part.pivot[0]) * part.defaultScale;
@@ -44773,7 +45514,7 @@ void main(void) {
             }
           }
           const geometry = new MeshGeometry({ positions, uvs, indices });
-          const mesh = new Mesh({ geometry, texture });
+          const mesh = normal && lighting ? litRigMesh(geometry, texture, normal, lighting) : new Mesh({ geometry, texture });
           if (slot.tint) {
             mesh.tint = parseInt(slot.tint.slice(1), 16);
           }
@@ -44789,8 +45530,13 @@ void main(void) {
           };
           continue;
         }
-        const sprite = new Sprite(texture);
-        sprite.anchor.set(part.pivot[0], part.pivot[1]);
+        const sprite = normal && lighting ? litRigMesh(sceneQuad(
+          -texture.width * part.pivot[0],
+          -texture.height * part.pivot[1],
+          texture.width,
+          texture.height
+        ), texture, normal, lighting) : new Sprite(texture);
+        if (sprite instanceof Sprite) sprite.anchor.set(part.pivot[0], part.pivot[1]);
         sprite.scale.set(part.defaultScale, part.defaultScale);
         if (slot.tint) {
           sprite.tint = parseInt(slot.tint.slice(1), 16);
@@ -44804,30 +45550,29 @@ void main(void) {
       this.updateForwardKinematics();
       this.syncSprites();
     }
-    static async load(manifest, partBuffers) {
+    static async load(manifest, partBuffers, normalBuffers = {}, lighting) {
       const entries = Object.entries(manifest.parts);
       const loadedTextures = await Promise.all(
-        entries.map(async ([partName]) => {
+        entries.map(async ([partName, part]) => {
           const bytes = partBuffers[partName];
           if (!bytes) {
             throw new Error(`Missing PNG buffer for rig part: ${partName}`);
           }
-          const copy = new Uint8Array(bytes.byteLength);
-          copy.set(bytes);
-          const blob = new Blob([copy], { type: "image/png" });
-          const bitmap = await createImageBitmap(blob);
-          const texture = Texture.from(bitmap);
-          if (texture.width <= 0 || texture.height <= 0) {
+          const diffuse = Texture.from(await decodePartBitmap(bytes));
+          if (diffuse.width <= 0 || diffuse.height <= 0) {
             throw new Error(`Decoded empty texture for rig part: ${partName}`);
           }
-          return [partName, texture];
+          if (!lighting || !part.normalPath) return [partName, { diffuse }];
+          const normalBytes = normalBuffers[partName];
+          if (!normalBytes) throw new Error(`Missing normal map for rig part: ${partName}`);
+          const normal = await decodePartBitmap(normalBytes, { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+          if (normal.width !== diffuse.width || normal.height !== diffuse.height) {
+            throw new Error(`Normal map must match rig part dimensions: ${partName}`);
+          }
+          return [partName, { diffuse, normal: new ImageSource({ resource: normal, alphaMode: "no-premultiply-alpha" }) }];
         })
       );
-      const textureMap = {};
-      for (const [name, tex] of loadedTextures) {
-        textureMap[name] = tex;
-      }
-      return new _SkeletonRig(manifest, textureMap);
+      return new _SkeletonRig(manifest, Object.fromEntries(loadedTextures), lighting);
     }
     resetToRestPose() {
       for (const bone of this.boneOrder) {
@@ -44915,6 +45660,15 @@ void main(void) {
         sprite.position.set(bone.worldX, bone.worldY);
         sprite.rotation = bone.worldRotDeg * DEG_TO_RAD2;
       }
+    }
+    getFrontHandGrip() {
+      const hand = this.getBone("hand_front");
+      const angle = hand.worldRotDeg * DEG_TO_RAD2;
+      const gripOffset = hand.def.length * 0.62;
+      return this.bodyContainer.toGlobal({
+        x: hand.worldX + Math.cos(angle) * gripOffset,
+        y: hand.worldY + Math.sin(angle) * gripOffset
+      });
     }
     updateScarfWave(waveClock, amplitudeRig, windBiasRig) {
       if (!this.scarfMesh) return;
@@ -45151,6 +45905,8 @@ void main(void) {
     turnImpulseX = 0;
     scarfWaveClock = 0;
     pendingInspect = false;
+    carryingLantern = false;
+    lanternCarryBlend = 0;
     footAnchors = [null, null];
     anchorFacing = 1;
     debugTargets = [];
@@ -45190,6 +45946,9 @@ void main(void) {
       this.pendingInspect = false;
       this.state = "inspecting";
       this.stateTimer = 4;
+    }
+    setCarryingLantern(carrying) {
+      this.carryingLantern = carrying;
     }
     pickNextDestination() {
       const { minX, maxX } = this.terrain.getWalkBounds();
@@ -45427,6 +46186,7 @@ void main(void) {
       }
       const isAirborne = this.state === "dragging" || this.state === "falling" || this.state === "hopping";
       this.airborneBlend = approach(this.airborneBlend, isAirborne ? 1 : 0, 0.22, safeDt);
+      this.lanternCarryBlend = approach(this.lanternCarryBlend, this.carryingLantern ? 1 : 0, 0.18, safeDt);
       if (this.landingSquash > 0) {
         this.landingSquash = Math.max(0, this.landingSquash - safeDt * 4.5);
       }
@@ -45588,13 +46348,17 @@ void main(void) {
           upperWorldDeg = blendAngleDeg(upperWorldDeg, airUpperDeg, this.airborneBlend);
           forearmLocalDeg = blendAngleDeg(forearmLocalDeg, airForearmDeg, this.airborneBlend);
         }
+        const carry = cfg.isBack ? 0 : this.lanternCarryBlend;
+        const carrySway = Math.cos(cfg.t) * this.walkBlend * 5;
+        upperWorldDeg = blendAngleDeg(upperWorldDeg, -25 + carrySway, carry);
+        forearmLocalDeg = blendAngleDeg(forearmLocalDeg, -28, carry);
         this.rig.setWorldRotation(cfg.upperName, upperWorldDeg);
         const forearmBone = this.rig.getBone(cfg.forearmName);
         forearmBone.localRotDeg = forearmLocalDeg;
         const handBone = this.rig.getBone(cfg.handName);
         const baseHandDeg = cfg.isBack ? 70 : 74;
         const wristLagDeg = -12 * Math.sin(cfg.t - 0.85) * this.walkBlend * (1 - inspectActive) * (1 - this.airborneBlend);
-        handBone.localRotDeg = baseHandDeg + wristLagDeg;
+        handBone.localRotDeg = blendAngleDeg(baseHandDeg + wristLagDeg, 65, carry);
       }
       const walkImpulseX = this.walkBlend * Math.cos(this.phase * 2 - 0.5) * 180 + this.turnImpulseX * 0.65;
       const walkImpulseY = this.walkBlend * Math.sin(this.phase * 2 - 0.63) * 260;
@@ -45790,6 +46554,10 @@ void main(void) {
       sceneRenderer.update(dt, false);
       controller.update(dt);
     };
+    const renderFrame = () => {
+      sceneRenderer.renderEffects(app.renderer);
+      app.renderer.render(app.stage);
+    };
     for (let i = 0; i < 45; i++) {
       stepBoth();
     }
@@ -45799,13 +46567,13 @@ void main(void) {
       }
     };
     walkUntilScreenX(canonicalToScreenX(455));
-    app.renderer.render(app.stage);
+    renderFrame();
     drawSceneCloseupCell(ctx, app.canvas, controller.x, stripPx, 0, "01: Left Bank (96px)");
     walkUntilScreenX(canonicalToScreenX(525));
-    app.renderer.render(app.stage);
+    renderFrame();
     drawSceneCloseupCell(ctx, app.canvas, controller.x, stripPx, 1, "02: Climb Left Arch");
     walkUntilScreenX(canonicalToScreenX(600));
-    app.renderer.render(app.stage);
+    renderFrame();
     drawSceneCloseupCell(ctx, app.canvas, controller.x, stripPx, 2, "03: Crest + Railing Occlusion");
     const bannerX = 10;
     const bannerY = 10;
@@ -45813,7 +46581,7 @@ void main(void) {
     const bannerH = 230;
     ctx.fillStyle = "#1E222A";
     ctx.fillRect(bannerX, bannerY, bannerW, bannerH);
-    const srcStripH = Math.min(app.canvas.height, Math.round(stripPx + 48));
+    const srcStripH = app.canvas.height;
     const drawScale = Math.min(bannerW / app.canvas.width, bannerH / srcStripH);
     const drawW = app.canvas.width * drawScale;
     const drawH = srcStripH * drawScale;
@@ -45841,7 +46609,7 @@ void main(void) {
       bannerY + bannerH + 16
     );
     walkUntilScreenX(canonicalToScreenX(708));
-    app.renderer.render(app.stage);
+    renderFrame();
     drawSceneCloseupCell(ctx, app.canvas, controller.x, stripPx, 3, "04: Descend Right Arch");
     controller.setWalkDestination(canonicalToScreenX(560));
     for (let s = 0; s < 900 && controller.x > canonicalToScreenX(602); s++) {
@@ -45850,12 +46618,12 @@ void main(void) {
     debugGraphics.visible = true;
     sceneRenderer.setDebugVisible(true);
     rig.drawDebug(debugGraphics, controller.debugTargets);
-    app.renderer.render(app.stage);
+    renderFrame();
     drawSceneCloseupCell(ctx, app.canvas, controller.x, stripPx, 4, "05: IK & Terrain Spline");
     window.avatarAPI.saveCaptureStrip(sheet.toDataURL("image/png"));
   }
   async function bootstrap() {
-    const [{ manifest, partBuffers }, sceneBundle, initialState] = await Promise.all([
+    const [{ manifest, partBuffers, normalBuffers }, sceneBundle, initialState] = await Promise.all([
       window.avatarAPI.loadRigData(),
       window.avatarAPI.loadSceneData("river-crossing"),
       window.avatarAPI.getInitialState()
@@ -45866,15 +46634,16 @@ void main(void) {
       preference: "webgl",
       backgroundAlpha: 0,
       antialias: true,
-      resolution: isCapture ? 1 : window.devicePixelRatio || 1,
+      resolution: isCapture ? 1 : initialState.metrics.scaleFactor,
       autoDensity: !isCapture,
       preserveDrawingBuffer: isCapture,
       resizeTo: window
     });
     document.body.appendChild(app.canvas);
+    const lighting = new SceneLighting(sceneBundle.manifest);
     const [rig, sceneRenderer] = await Promise.all([
-      SkeletonRig.load(manifest, partBuffers),
-      SceneRenderer.load(sceneBundle)
+      SkeletonRig.load(manifest, partBuffers, normalBuffers, lighting),
+      SceneRenderer.load(sceneBundle, lighting)
     ]);
     console.log(
       `Loaded ${Object.keys(manifest.parts).length} rig textures & scene '${sceneBundle.manifest.id}'`
@@ -45891,8 +46660,38 @@ void main(void) {
     app.stage.addChild(sceneRenderer.root);
     let currentSettings = { ...initialState.settings };
     let currentMetrics = { ...initialState.metrics };
+    const lantern = sceneRenderer.lantern;
+    let lanternPickupRequested = false;
+    const lanternReach = () => Math.max(16, currentSettings.displayHeight * 0.28);
+    const walkToLantern = () => {
+      if (!lantern || lantern.carried || currentSettings.paused) return;
+      const direction = lantern.screenX >= controller.x ? 1 : -1;
+      controller.setWalkDestination(lantern.screenX - direction * lanternReach() * 0.65);
+    };
+    const setLanternDown = () => {
+      sceneRenderer.putLanternDown(controller.x + controller.facing * lanternReach());
+      controller.setCarryingLantern(false);
+    };
+    const updateLantern = () => {
+      if (!lantern || !currentSettings.showEnvironment) return;
+      const grounded = controller.state === "walking" || controller.state === "idle" || controller.state === "inspecting";
+      if (lanternPickupRequested && grounded && Math.abs(controller.x - lantern.screenX) <= lanternReach()) {
+        lanternPickupRequested = false;
+        lantern.pickUp(sceneRenderer.actorContainer);
+        controller.setCarryingLantern(true);
+      }
+      if (lantern.carried) {
+        const grip = rig.getFrontHandGrip();
+        lantern.holdAtHand(grip.x, grip.y, currentSettings.displayHeight);
+      }
+    };
     const syncTerrainLayout = () => {
-      sceneRenderer.resize(currentMetrics.width, currentMetrics.height);
+      sceneRenderer.resize(
+        currentMetrics.width,
+        currentMetrics.height,
+        currentSettings.displayHeight,
+        app.renderer.resolution
+      );
       flatTerrain.setMetrics(
         currentMetrics.width,
         currentMetrics.height,
@@ -45902,12 +46701,18 @@ void main(void) {
     };
     const applySettings = (next) => {
       const prevEnv = currentSettings.showEnvironment;
+      const wasPaused = currentSettings.paused;
       currentSettings = { ...next };
       controller.setPaused(next.paused);
       controller.setDisplayHeight(next.displayHeight);
+      if (!next.showEnvironment) {
+        lanternPickupRequested = false;
+        if (lantern?.carried) setLanternDown();
+      }
       sceneRenderer.setEnvironmentVisible(next.showEnvironment);
       sceneRenderer.setWaterAnimated(next.animatedWater);
       sceneRenderer.setLighting(next.lightingPreset, next.lanternLight);
+      sceneRenderer.setCottage(next.cottageSeason, next.cottageVisible, next.chimneySmoke);
       if (!next.lightFollowsMouse) sceneRenderer.setLightDirection();
       if (prevEnv !== next.showEnvironment) {
         controller.setTerrain(next.showEnvironment ? sceneRenderer.terrain : flatTerrain);
@@ -45915,10 +46720,15 @@ void main(void) {
       debugGraphics.visible = next.debugSkeleton;
       sceneRenderer.setDebugVisible(next.debugSkeleton);
       syncTerrainLayout();
+      if (wasPaused && !next.paused && lanternPickupRequested) walkToLantern();
     };
     const applyMetrics = (metrics) => {
+      if (app.renderer.resolution !== metrics.scaleFactor) {
+        app.renderer.resize(metrics.width, metrics.height, metrics.scaleFactor);
+      }
       currentMetrics = { ...metrics };
       syncTerrainLayout();
+      if (lanternPickupRequested) walkToLantern();
     };
     syncTerrainLayout();
     applySettings(initialState.settings);
@@ -45932,8 +46742,8 @@ void main(void) {
     }
     window.avatarAPI.onSettingsChange(applySettings);
     window.avatarAPI.onWindowMetrics(applyMetrics);
-    window.avatarAPI.onLightDirection((x2, y2) => {
-      if (currentSettings.lightFollowsMouse) sceneRenderer.setLightDirection(x2, y2);
+    window.avatarAPI.onLightDirection((x2) => {
+      if (currentSettings.lightFollowsMouse) sceneRenderer.setLightDirection(x2);
     });
     let isIgnoringMouse = true;
     window.avatarAPI.setIgnoreMouseEvents(true);
@@ -45943,6 +46753,9 @@ void main(void) {
       window.avatarAPI.setIgnoreMouseEvents(ignore);
     };
     const testInteractiveHit = (clientX, clientY) => {
+      if (currentSettings.showEnvironment && lantern?.hitTest(clientX, clientY)) {
+        return "lantern";
+      }
       if (rig.hitTest(clientX, clientY)) {
         return "avatar";
       }
@@ -45973,7 +46786,7 @@ void main(void) {
         return;
       }
       const hitKind = testInteractiveHit(e2.clientX, e2.clientY);
-      document.body.style.cursor = hitKind === "avatar" ? "grab" : hitKind === "ground" ? "pointer" : "default";
+      document.body.style.cursor = hitKind === "avatar" ? "grab" : hitKind ? "pointer" : "default";
       setMouseIgnored(hitKind === null);
     });
     window.addEventListener("pointerdown", (e2) => {
@@ -45984,6 +46797,16 @@ void main(void) {
         return;
       }
       if (e2.button === 0) {
+        if (hitKind === "lantern" && lantern) {
+          if (lantern.carried) {
+            setLanternDown();
+          } else {
+            lanternPickupRequested = true;
+            if (Math.abs(controller.x - lantern.screenX) > lanternReach()) walkToLantern();
+          }
+          return;
+        }
+        lanternPickupRequested = false;
         if (hitKind === "ground") {
           controller.setWalkDestination(e2.clientX);
           return;
@@ -46006,7 +46829,7 @@ void main(void) {
       }
       if (e2) {
         const hitKind = testInteractiveHit(e2.clientX, e2.clientY);
-        document.body.style.cursor = hitKind === "avatar" ? "grab" : hitKind === "ground" ? "pointer" : "default";
+        document.body.style.cursor = hitKind === "avatar" ? "grab" : hitKind ? "pointer" : "default";
         setMouseIgnored(hitKind === null);
       } else {
         document.body.style.cursor = "default";
@@ -46029,6 +46852,8 @@ void main(void) {
       if (debugGraphics.visible) {
         rig.drawDebug(debugGraphics, controller.debugTargets);
       }
+      updateLantern();
+      sceneRenderer.renderEffects(app.renderer);
       if (!notifiedReady) {
         notifiedReady = true;
         window.avatarAPI.notifyReady();

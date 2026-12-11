@@ -1,11 +1,17 @@
 import * as PIXI from 'pixi.js';
 import { SceneTerrainProfile } from './terrainProfile';
-import { sceneAssetPaths, type LightingPreset, type SceneBundle, type SceneManifest,
-  type SceneMaterial, type ScenePlane, type ViewportTransform } from './types';
-import { litLayer, materialResources, SceneLighting } from './sceneLighting';
+import { Cottage } from './cottage';
+import { SceneLantern } from './sceneLantern';
+import { sceneAssetPaths, sceneTextureVariants, type CottageSeason, type LightingPreset, type SceneBundle, type SceneManifest,
+  type SceneLayerDef, type SceneMaterial, type ScenePlane, type ViewportTransform } from './types';
+import { litLayer, materialResources, placeSceneQuad, SceneLighting } from './sceneLighting';
 import { WaterSurface } from './waterShader';
 
 const MAX_DESKTOP_SCALE = 1.85;
+const TEXTURE_HEADROOM = 1.15;
+type LitSceneLayer = { layer: SceneLayerDef; mesh: ReturnType<typeof litLayer>; width: number; height: number };
+type LayerTexture = { density: number; texture: PIXI.Texture; normal: PIXI.ImageSource };
+type TextureVariantLayer = { mesh: ReturnType<typeof litLayer>; textures: LayerTexture[] };
 
 async function decodeImageBitmap(bytes: Uint8Array, assetPath: string, normalMap: boolean): Promise<ImageBitmap> {
   if (!bytes) {
@@ -36,6 +42,7 @@ export class SceneRenderer {
   private readonly waterSurfaces: WaterSurface[] = [];
   private readonly debugGraphics = new PIXI.Graphics();
   private environmentVisible = true;
+  private groundExtensionWidth = 0;
 
   private viewport: ViewportTransform = {
     offsetX: 0,
@@ -51,7 +58,12 @@ export class SceneRenderer {
     backItems: Array<{ sortKey: number; display: PIXI.Container }>,
     frontItems: Array<{ sortKey: number; display: PIXI.Container }>,
     waterSurfaces: WaterSurface[],
-    private readonly lighting: SceneLighting
+    private readonly lighting: SceneLighting,
+    private readonly cottage: Cottage | undefined,
+    public readonly lantern: SceneLantern | undefined,
+    private readonly groundLayers: LitSceneLayer[],
+    private readonly meadowLayers: LitSceneLayer[],
+    private readonly variantLayers: TextureVariantLayer[]
   ) {
     this.manifest = manifest;
     this.terrain = terrain;
@@ -77,13 +89,17 @@ export class SceneRenderer {
     this.root.addChild(this.debugContainer);
   }
 
-  public static async load(bundle: SceneBundle): Promise<SceneRenderer> {
+  public static async load(bundle: SceneBundle, lighting = new SceneLighting(bundle.manifest)): Promise<SceneRenderer> {
     const { manifest, assetBuffers } = bundle;
 
-    const normalPaths = new Set([...manifest.layers, ...manifest.waterRegions]
+    const normalPaths = new Set([...manifest.layers, ...manifest.waterRegions,
+      ...Object.values(manifest.cottage?.seasons ?? {})]
       .map(item => item.material?.normalPath));
-    const lighting = new SceneLighting(manifest);
-
+    for (const layer of manifest.layers) {
+      for (const variant of sceneTextureVariants(layer)) {
+        normalPaths.add(variant.normalPath);
+      }
+    }
     const decoded = await Promise.all(
       [...sceneAssetPaths(manifest)].map(async (assetPath) => {
         const bitmap = await decodeImageBitmap(assetBuffers[assetPath], assetPath, normalPaths.has(assetPath));
@@ -92,13 +108,21 @@ export class SceneRenderer {
     );
 
     const bitmaps = new Map<string, ImageBitmap>(decoded);
-    const loadMaterial = (material: SceneMaterial, diffuse: ImageBitmap) => {
-      const normal = bitmaps.get(material.normalPath);
+    const normalSources = new Map<string, PIXI.ImageSource>();
+    const loadNormal = (normalPath: string, diffuse: ImageBitmap): PIXI.ImageSource => {
+      const normal = bitmaps.get(normalPath);
       if (!normal || normal.width !== diffuse.width || normal.height !== diffuse.height) {
-        throw new Error(`Normal map must match diffuse dimensions: ${material.normalPath}`);
+        throw new Error(`Normal map must match diffuse dimensions: ${normalPath}`);
       }
-      return materialResources(material, normal, lighting);
+      let source = normalSources.get(normalPath);
+      if (!source) {
+        source = new PIXI.ImageSource({ resource: normal, alphaMode: 'no-premultiply-alpha' });
+        normalSources.set(normalPath, source);
+      }
+      return source;
     };
+    const loadMaterial = (material: SceneMaterial, diffuse: ImageBitmap) =>
+      materialResources(material, loadNormal(material.normalPath, diffuse), lighting);
 
     const planeRank = (plane: ScenePlane): number => {
       if (plane === 'background') return 0;
@@ -109,6 +133,9 @@ export class SceneRenderer {
     const backItems: Array<{ sortKey: number; display: PIXI.Container }> = [];
     const frontItems: Array<{ sortKey: number; display: PIXI.Container }> = [];
     const waterSurfaces: WaterSurface[] = [];
+    const groundLayers: LitSceneLayer[] = [];
+    const meadowLayers: LitSceneLayer[] = [];
+    const variantLayers: TextureVariantLayer[] = [];
 
     for (const waterDef of manifest.waterRegions) {
       const waterBitmap = bitmaps.get(waterDef.texturePath);
@@ -126,19 +153,88 @@ export class SceneRenderer {
       });
     }
 
-    let landingSeat = null;
-    for (const layerDef of manifest.layers) {
+    const landingSeat = manifest.layers.filter(layer => layer.deckLandingSeat).at(-1)?.deckLandingSeat ?? null;
+    const groundLayer = manifest.layers.find(layer => layer.material && layer.groundExtension);
+    const extension = groundLayer?.groundExtension;
+    const groundX = groundLayer?.offsetX ?? 0;
+    const groundWidth = groundLayer
+      ? groundLayer.width ?? bitmaps.get(groundLayer.path)!.width
+      : manifest.canonicalSize.width;
+    const terrain = new SceneTerrainProfile(manifest.terrain, manifest.pointsOfInterest, landingSeat, extension && {
+      leftEdge: groundX + (extension.leftInset ?? 0),
+      rightEdge: groundX + groundWidth,
+      leftSpan: extension.left,
+      rightSpan: extension.right,
+    });
+    const fillerLayers = (manifest.meadowFiller ?? []).map((filler, index): SceneLayerDef => {
+      const source = manifest.layers.find(layer => layer.id === filler.source);
+      const bitmap = source && bitmaps.get(source.path);
+      if (!source?.material || !bitmap || source.lantern || source.groundExtension || source.deckLandingSeat) {
+        throw new Error(`Invalid meadow filler source: ${filler.source}`);
+      }
+      const width = source.width ?? bitmap.width;
+      const height = source.height ?? bitmap.height;
+      const sourceX = (source.offsetX ?? 0) + width / 2;
+      const groundOffset = filler.groundOffset ?? ((source.offsetY ?? 0) + height - terrain.sampleCanonicalY(sourceX));
+      return {
+        ...source,
+        id: `meadow-filler-${index}`,
+        plane: filler.plane ?? source.plane,
+        zIndex: filler.zIndex ?? source.zIndex,
+        width: width * filler.scale,
+        height: height * filler.scale,
+        offsetX: filler.x - width * filler.scale / 2,
+        offsetY: terrain.sampleCanonicalY(filler.x) + (groundOffset - height) * filler.scale,
+        meadowPlacement: { extensionOffset: filler.extensionOffset, minExtension: filler.minExtension },
+      };
+    });
+
+    let lantern: SceneLantern | undefined;
+    for (const layerDef of [...manifest.layers, ...fillerLayers]) {
       const bitmap = bitmaps.get(layerDef.path);
       if (!bitmap) {
         throw new Error(`Missing texture for layer: ${layerDef.id}`);
       }
-      if (layerDef.deckLandingSeat) {
-        landingSeat = layerDef.deckLandingSeat;
-      }
       const texture = PIXI.Texture.from(bitmap);
       let display: PIXI.Container;
       if (layerDef.material) {
-        display = litLayer(layerDef, texture, loadMaterial(layerDef.material, bitmap));
+        const material = loadMaterial(layerDef.material, bitmap);
+        if (layerDef.lantern && layerDef.localLight) {
+          const mask = bitmaps.get(layerDef.lantern.emissionMaskPath);
+          if (!mask || mask.width !== bitmap.width || mask.height !== bitmap.height) {
+            throw new Error(`Lantern emission map must match diffuse dimensions: ${layerDef.id}`);
+          }
+          const mesh = litLayer(layerDef, texture, material, { lantern: PIXI.Texture.from(mask).source });
+          lantern = new SceneLantern(mesh, layerDef, lighting, layerDef.lantern.gripUV, layerDef.localLight);
+          display = mesh;
+        } else {
+          const mesh = litLayer(layerDef, texture, material);
+          display = mesh;
+          const width = layerDef.width ?? texture.width;
+          const height = layerDef.height ?? texture.height;
+          const variants = sceneTextureVariants(layerDef);
+          if (variants.length > 0) {
+            const textures: LayerTexture[] = [{ density: texture.width / width, texture, normal: material.uNormal }];
+            for (const variant of variants) {
+              const diffuse = bitmaps.get(variant.path);
+              if (!diffuse || diffuse.width * bitmap.height !== diffuse.height * bitmap.width) {
+                throw new Error(`Texture variant must match source proportions: ${variant.path}`);
+              }
+              textures.push({
+                density: diffuse.width / width,
+                texture: PIXI.Texture.from(diffuse),
+                normal: loadNormal(variant.normalPath, diffuse),
+              });
+            }
+            textures.sort((a, b) => a.density - b.density);
+            variantLayers.push({ mesh, textures });
+          }
+          if (layerDef.groundExtension) groundLayers.push({ layer: layerDef, mesh, width, height });
+          if (layerDef.meadowPlacement) {
+            mesh.visible = (layerDef.meadowPlacement.minExtension ?? 0) <= 0;
+            meadowLayers.push({ layer: layerDef, mesh, width, height });
+          }
+        }
       } else {
         const sprite = new PIXI.Sprite(texture);
         sprite.position.set(layerDef.offsetX ?? 0, layerDef.offsetY ?? 0);
@@ -152,16 +248,16 @@ export class SceneRenderer {
       });
     }
 
-    const terrain = new SceneTerrainProfile(
-      manifest.terrain,
-      manifest.pointsOfInterest,
-      landingSeat
-    );
-
-    return new SceneRenderer(manifest, terrain, backItems, frontItems, waterSurfaces, lighting);
+    const cottage = manifest.cottage && new Cottage(manifest.cottage, lighting,
+      terrain, manifest.canonicalSize.width, bitmaps, loadMaterial);
+    if (cottage) {
+      backItems.push({ sortKey: planeRank('midground_back'), display: cottage.container });
+    }
+    return new SceneRenderer(manifest, terrain, backItems, frontItems, waterSurfaces, lighting, cottage, lantern,
+      groundLayers, meadowLayers, variantLayers);
   }
 
-  public resize(canvasWidth: number, canvasHeight: number): ViewportTransform {
+  public resize(canvasWidth: number, canvasHeight: number, fernHeight?: number, pixelRatio = 1): ViewportTransform {
     const canonicalW = this.manifest.canonicalSize.width;
     const canonicalH = this.manifest.canonicalSize.height;
     const rawScale = canvasWidth / canonicalW;
@@ -176,13 +272,53 @@ export class SceneRenderer {
       width: canvasWidth,
       height: canvasHeight,
     };
+    this.lighting.setViewport(this.viewport);
 
     for (const container of [this.backContainer, this.frontContainer, this.debugContainer]) {
       container.position.set(offsetX, offsetY);
       container.scale.set(scale, scale);
     }
 
-    this.terrain.setViewport(this.viewport);
+    const renderDensity = scale * pixelRatio;
+    // Keep 1× at native size, with sampling headroom for the larger textures.
+    const textureDensity = renderDensity <= 1 ? renderDensity : renderDensity * TEXTURE_HEADROOM;
+    for (const { mesh, textures } of this.variantLayers) {
+      const match = textures.find(texture => texture.density >= textureDensity) ?? textures[textures.length - 1];
+      if (mesh.texture === match.texture) continue;
+      mesh.texture = match.texture;
+      mesh.shader!.resources.uDiffuse = match.texture.source;
+      mesh.shader!.resources.uNormal = match.normal;
+    }
+
+    const groundExtension = this.groundLayers.length > 0 && scale > 0 ? offsetX / scale : 0;
+    if (groundExtension !== this.groundExtensionWidth) {
+      this.groundExtensionWidth = groundExtension;
+      for (const { layer, mesh, width, height } of this.groundLayers) {
+        placeSceneQuad(mesh.geometry, (layer.offsetX ?? 0) - groundExtension, layer.offsetY ?? 0,
+          width + 2 * groundExtension, height);
+        const uv = mesh.geometry.getBuffer('aUV');
+        const inset = groundExtension / width;
+        // Keep the crossing at its authored scale and sample reflected edge art across the margins.
+        uv.data.set([-inset, 0, 1 + inset, 0, 1 + inset, 1, -inset, 1]);
+        uv.update();
+      }
+      for (const { layer, mesh, width, height } of this.meadowLayers) {
+        const { extensionOffset, minExtension = 0 } = layer.meadowPlacement!;
+        mesh.visible = groundExtension >= minExtension;
+        if (!mesh.visible) continue;
+        const x = layer.offsetX ?? 0;
+        const shift = groundExtension * extensionOffset;
+        const slopeOffset = this.terrain.sampleCanonicalY(x + width / 2 + shift)
+          - this.terrain.sampleCanonicalY(x + width / 2);
+        placeSceneQuad(mesh.geometry, x + shift, (layer.offsetY ?? 0) + slopeOffset, width, height);
+      }
+    }
+    this.terrain.setViewport(this.viewport, groundExtension);
+    this.lantern?.setViewport(this.viewport, this.terrain, groundExtension);
+    if (this.manifest.cottage && scale > 0) {
+      const height = fernHeight === undefined ? canonicalH * this.manifest.recommendedAvatarHeightRatio : fernHeight / scale;
+      this.cottage?.place(height * this.manifest.cottage.heightInFernHeights, groundExtension);
+    }
     if (this.debugContainer.visible) {
       this.terrain.drawDebugGuide(this.debugGraphics);
     }
@@ -206,10 +342,23 @@ export class SceneRenderer {
     for (const water of this.waterSurfaces) {
       water.update(dt, paused);
     }
+    if (!paused) {
+      this.lighting.update(dt);
+      this.cottage?.update(dt);
+    }
+  }
+
+  public renderEffects(renderer: PIXI.Renderer): void {
+    if (this.environmentVisible) this.cottage?.renderEffects(renderer);
+  }
+
+  public setCottage(season: CottageSeason, visible: boolean, smoke: boolean): void {
+    this.cottage?.setAppearance(season, visible, smoke);
   }
 
   public setEnvironmentVisible(visible: boolean): void {
     this.environmentVisible = visible;
+    this.lighting.setRigLightingEnabled(visible);
     this.backContainer.visible = visible;
     this.frontContainer.visible = visible;
     if (!visible) {
@@ -235,6 +384,13 @@ export class SceneRenderer {
 
   public setLightDirection(x?: number, y?: number): void {
     this.lighting.setDirection(x, y);
+  }
+
+  public putLanternDown(screenX: number): void {
+    if (!this.lantern?.carried) return;
+    const { minX, maxX } = this.terrain.getWalkBounds();
+    const x = this.terrain.screenToCanonicalX(Math.min(maxX, Math.max(minX, screenX)));
+    this.lantern.setDown(x, this.terrain.sampleCanonicalY(x));
   }
 
   public setDebugVisible(visible: boolean): void {

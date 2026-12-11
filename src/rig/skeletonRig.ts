@@ -1,5 +1,7 @@
 import * as PIXI from 'pixi.js';
+import { sceneQuad, type SceneLighting } from '../engine/sceneLighting';
 import { normalizeDeg, solveTwoBoneIK } from './ikSolver';
+import { litRigMesh } from './rigLighting';
 import type { BoneDef, RigManifest, SlotDef } from './types';
 
 const DEG_TO_RAD = Math.PI / 180;
@@ -21,6 +23,17 @@ interface ScarfMeshMetrics {
   top: number;
   bottom: number;
   rootV: number;
+}
+
+interface PartTextures {
+  diffuse: PIXI.Texture;
+  normal?: PIXI.ImageSource;
+}
+
+function decodePartBitmap(bytes: Uint8Array, options?: ImageBitmapOptions): Promise<ImageBitmap> {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return createImageBitmap(new Blob([copy], { type: 'image/png' }), options);
 }
 
 export interface BoneRuntime {
@@ -50,14 +63,15 @@ export class SkeletonRig {
   public readonly manifest: RigManifest;
   public readonly bones = new Map<string, BoneRuntime>();
   private readonly boneOrder: BoneRuntime[] = [];
-  private readonly slotSprites: Array<{ def: SlotDef; sprite: PIXI.Sprite | PIXI.Mesh }> = [];
+  private readonly slotSprites: Array<{ def: SlotDef; sprite: PIXI.Container }> = [];
   private readonly springs = new Map<string, SpringState>();
   private readonly contactShadow = new PIXI.Graphics();
   private scarfMesh: ScarfMeshMetrics | null = null;
 
   private constructor(
     manifest: RigManifest,
-    textures: Record<string, PIXI.Texture>
+    textures: Record<string, PartTextures>,
+    lighting?: SceneLighting
   ) {
     this.manifest = manifest;
 
@@ -85,7 +99,7 @@ export class SkeletonRig {
     const sortedSlots = [...manifest.slots].sort((a, b) => a.zIndex - b.zIndex);
     for (const slot of sortedSlots) {
       const part = manifest.parts[slot.part];
-      const texture = textures[slot.part];
+      const { diffuse: texture, normal } = textures[slot.part];
 
       if (slot.name === 'scarf_tails') {
         const left = -part.width * part.pivot[0] * part.defaultScale;
@@ -123,7 +137,8 @@ export class SkeletonRig {
         }
 
         const geometry = new PIXI.MeshGeometry({ positions, uvs, indices });
-        const mesh = new PIXI.Mesh({ geometry, texture });
+        const mesh = normal && lighting ? litRigMesh(geometry, texture, normal, lighting)
+          : new PIXI.Mesh({ geometry, texture });
         if (slot.tint) {
           mesh.tint = parseInt(slot.tint.slice(1), 16);
         }
@@ -140,8 +155,11 @@ export class SkeletonRig {
         continue;
       }
 
-      const sprite = new PIXI.Sprite(texture);
-      sprite.anchor.set(part.pivot[0], part.pivot[1]);
+      const sprite = normal && lighting
+        ? litRigMesh(sceneQuad(-texture.width * part.pivot[0], -texture.height * part.pivot[1],
+          texture.width, texture.height), texture, normal, lighting)
+        : new PIXI.Sprite(texture);
+      if (sprite instanceof PIXI.Sprite) sprite.anchor.set(part.pivot[0], part.pivot[1]);
       sprite.scale.set(part.defaultScale, part.defaultScale);
       if (slot.tint) {
         sprite.tint = parseInt(slot.tint.slice(1), 16);
@@ -160,33 +178,33 @@ export class SkeletonRig {
 
   public static async load(
     manifest: RigManifest,
-    partBuffers: Record<string, Uint8Array>
+    partBuffers: Record<string, Uint8Array>,
+    normalBuffers: Record<string, Uint8Array> = {},
+    lighting?: SceneLighting
   ): Promise<SkeletonRig> {
     const entries = Object.entries(manifest.parts);
     const loadedTextures = await Promise.all(
-      entries.map(async ([partName]) => {
+      entries.map(async ([partName, part]): Promise<readonly [string, PartTextures]> => {
         const bytes = partBuffers[partName];
         if (!bytes) {
           throw new Error(`Missing PNG buffer for rig part: ${partName}`);
         }
-        const copy = new Uint8Array(bytes.byteLength);
-        copy.set(bytes);
-        const blob = new Blob([copy], { type: 'image/png' });
-        const bitmap = await createImageBitmap(blob);
-        const texture = PIXI.Texture.from(bitmap);
-        if (texture.width <= 0 || texture.height <= 0) {
+        const diffuse = PIXI.Texture.from(await decodePartBitmap(bytes));
+        if (diffuse.width <= 0 || diffuse.height <= 0) {
           throw new Error(`Decoded empty texture for rig part: ${partName}`);
         }
-        return [partName, texture] as const;
+        if (!lighting || !part.normalPath) return [partName, { diffuse }];
+        const normalBytes = normalBuffers[partName];
+        if (!normalBytes) throw new Error(`Missing normal map for rig part: ${partName}`);
+        const normal = await decodePartBitmap(normalBytes, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+        if (normal.width !== diffuse.width || normal.height !== diffuse.height) {
+          throw new Error(`Normal map must match rig part dimensions: ${partName}`);
+        }
+        return [partName, { diffuse, normal: new PIXI.ImageSource({ resource: normal, alphaMode: 'no-premultiply-alpha' }) }];
       })
     );
 
-    const textureMap: Record<string, PIXI.Texture> = {};
-    for (const [name, tex] of loadedTextures) {
-      textureMap[name] = tex;
-    }
-
-    return new SkeletonRig(manifest, textureMap);
+    return new SkeletonRig(manifest, Object.fromEntries(loadedTextures), lighting);
   }
 
   public resetToRestPose(): void {
@@ -308,6 +326,16 @@ export class SkeletonRig {
       sprite.position.set(bone.worldX, bone.worldY);
       sprite.rotation = bone.worldRotDeg * DEG_TO_RAD;
     }
+  }
+
+  public getFrontHandGrip(): PIXI.Point {
+    const hand = this.getBone('hand_front');
+    const angle = hand.worldRotDeg * DEG_TO_RAD;
+    const gripOffset = hand.def.length * 0.62;
+    return this.bodyContainer.toGlobal({
+      x: hand.worldX + Math.cos(angle) * gripOffset,
+      y: hand.worldY + Math.sin(angle) * gripOffset,
+    });
   }
 
   public updateScarfWave(

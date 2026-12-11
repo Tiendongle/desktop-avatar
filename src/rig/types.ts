@@ -1,7 +1,8 @@
-import type { LightingPreset, SceneBundle } from '../engine/types';
+import type { CottageSeason, LightingPreset, SceneBundle } from '../engine/types';
 
 export interface PartDef {
   path: string;
+  normalPath?: string;
   width: number;
   height: number;
   pivot: [number, number];
@@ -84,12 +85,16 @@ export interface AvatarSettings {
   lightingPreset: LightingPreset;
   lightFollowsMouse: boolean;
   lanternLight: boolean;
+  cottageVisible: boolean;
+  cottageSeason: CottageSeason;
+  chimneySmoke: boolean;
   clickGroundToWalk: boolean;
 }
 
 export interface WindowMetrics {
   width: number;
   height: number;
+  scaleFactor: number;
 }
 
 export interface AvatarAPI {
@@ -98,6 +103,7 @@ export interface AvatarAPI {
   loadRigData: () => Promise<{
     manifest: RigManifest;
     partBuffers: Record<string, Uint8Array>;
+    normalBuffers?: Record<string, Uint8Array>;
   }>;
   loadSceneData: (sceneId?: string) => Promise<SceneBundle>;
   getInitialState: () => Promise<{
@@ -109,5 +115,5 @@ export interface AvatarAPI {
   saveCaptureStrip: (pngDataUrl: string) => void;
   onSettingsChange: (cb: (settings: AvatarSettings) => void) => () => void;
   onWindowMetrics: (cb: (metrics: WindowMetrics) => void) => () => void;
-  onLightDirection: (cb: (x: number, y: number) => void) => () => void;
+  onLightDirection: (cb: (x: number) => void) => () => void;
 }

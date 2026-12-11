@@ -1,4 +1,5 @@
 import * as PIXI from 'pixi.js';
+import { SceneLighting } from './engine/sceneLighting';
 import { SceneRenderer } from './engine/sceneRenderer';
 import { FlatTerrainSampler } from './engine/terrainProfile';
 import { SkeletonRig } from './rig/skeletonRig';
@@ -238,6 +239,10 @@ function captureSceneShowcase(
     sceneRenderer.update(dt, false);
     controller.update(dt);
   };
+  const renderFrame = (): void => {
+    sceneRenderer.renderEffects(app.renderer);
+    app.renderer.render(app.stage);
+  };
 
   // Warm up on left bank
   for (let i = 0; i < 45; i++) {
@@ -252,17 +257,17 @@ function captureSceneShowcase(
 
   // Panel 1: Left bank approach
   walkUntilScreenX(canonicalToScreenX(455));
-  app.renderer.render(app.stage);
+  renderFrame();
   drawSceneCloseupCell(ctx, app.canvas, controller.x, stripPx, 0, '01: Left Bank (96px)');
 
   // Panel 2: Climbing left arch (slope-adaptive boot + foot-lock)
   walkUntilScreenX(canonicalToScreenX(525));
-  app.renderer.render(app.stage);
+  renderFrame();
   drawSceneCloseupCell(ctx, app.canvas, controller.x, stripPx, 1, '02: Climb Left Arch');
 
   // Panel 3: Bridge crest behind front railing + Top full-width banner
   walkUntilScreenX(canonicalToScreenX(600));
-  app.renderer.render(app.stage);
+  renderFrame();
   drawSceneCloseupCell(ctx, app.canvas, controller.x, stripPx, 2, '03: Crest + Railing Occlusion');
 
   // Top full-width panorama banner
@@ -273,7 +278,7 @@ function captureSceneShowcase(
   ctx.fillStyle = '#1E222A';
   ctx.fillRect(bannerX, bannerY, bannerW, bannerH);
 
-  const srcStripH = Math.min(app.canvas.height, Math.round(stripPx + 48));
+  const srcStripH = app.canvas.height;
   const drawScale = Math.min(bannerW / app.canvas.width, bannerH / srcStripH);
   const drawW = app.canvas.width * drawScale;
   const drawH = srcStripH * drawScale;
@@ -303,7 +308,7 @@ function captureSceneShowcase(
 
   // Panel 4: Descending right arch
   walkUntilScreenX(canonicalToScreenX(708));
-  app.renderer.render(app.stage);
+  renderFrame();
   drawSceneCloseupCell(ctx, app.canvas, controller.x, stripPx, 3, '04: Descend Right Arch');
 
   // Panel 5: Walk back onto crest with IK & Terrain Debug overlay enabled
@@ -314,14 +319,14 @@ function captureSceneShowcase(
   debugGraphics.visible = true;
   sceneRenderer.setDebugVisible(true);
   rig.drawDebug(debugGraphics, controller.debugTargets);
-  app.renderer.render(app.stage);
+  renderFrame();
   drawSceneCloseupCell(ctx, app.canvas, controller.x, stripPx, 4, '05: IK & Terrain Spline');
 
   window.avatarAPI.saveCaptureStrip(sheet.toDataURL('image/png'));
 }
 
 async function bootstrap(): Promise<void> {
-  const [{ manifest, partBuffers }, sceneBundle, initialState] = await Promise.all([
+  const [{ manifest, partBuffers, normalBuffers }, sceneBundle, initialState] = await Promise.all([
     window.avatarAPI.loadRigData(),
     window.avatarAPI.loadSceneData('river-crossing'),
     window.avatarAPI.getInitialState(),
@@ -333,7 +338,7 @@ async function bootstrap(): Promise<void> {
     preference: 'webgl',
     backgroundAlpha: 0,
     antialias: true,
-    resolution: isCapture ? 1 : window.devicePixelRatio || 1,
+    resolution: isCapture ? 1 : initialState.metrics.scaleFactor,
     autoDensity: !isCapture,
     preserveDrawingBuffer: isCapture,
     resizeTo: window,
@@ -341,9 +346,10 @@ async function bootstrap(): Promise<void> {
 
   document.body.appendChild(app.canvas);
 
+  const lighting = new SceneLighting(sceneBundle.manifest);
   const [rig, sceneRenderer] = await Promise.all([
-    SkeletonRig.load(manifest, partBuffers),
-    SceneRenderer.load(sceneBundle),
+    SkeletonRig.load(manifest, partBuffers, normalBuffers, lighting),
+    SceneRenderer.load(sceneBundle, lighting),
   ]);
   console.log(
     `Loaded ${Object.keys(manifest.parts).length} rig textures & scene '${sceneBundle.manifest.id}'`
@@ -365,9 +371,40 @@ async function bootstrap(): Promise<void> {
 
   let currentSettings: AvatarSettings = { ...initialState.settings };
   let currentMetrics: WindowMetrics = { ...initialState.metrics };
+  const lantern = sceneRenderer.lantern;
+  let lanternPickupRequested = false;
+
+  const lanternReach = (): number => Math.max(16, currentSettings.displayHeight * 0.28);
+
+  const walkToLantern = (): void => {
+    if (!lantern || lantern.carried || currentSettings.paused) return;
+    const direction = lantern.screenX >= controller.x ? 1 : -1;
+    controller.setWalkDestination(lantern.screenX - direction * lanternReach() * 0.65);
+  };
+
+  const setLanternDown = (): void => {
+    sceneRenderer.putLanternDown(controller.x + controller.facing * lanternReach());
+    controller.setCarryingLantern(false);
+  };
+
+  const updateLantern = (): void => {
+    if (!lantern || !currentSettings.showEnvironment) return;
+    const grounded = controller.state === 'walking' || controller.state === 'idle' || controller.state === 'inspecting';
+    if (lanternPickupRequested && grounded && Math.abs(controller.x - lantern.screenX) <= lanternReach()) {
+      lanternPickupRequested = false;
+      lantern.pickUp(sceneRenderer.actorContainer);
+      controller.setCarryingLantern(true);
+    }
+    if (lantern.carried) {
+      const grip = rig.getFrontHandGrip();
+      lantern.holdAtHand(grip.x, grip.y, currentSettings.displayHeight);
+    }
+  };
 
   const syncTerrainLayout = (): void => {
-    sceneRenderer.resize(currentMetrics.width, currentMetrics.height);
+    sceneRenderer.resize(
+      currentMetrics.width, currentMetrics.height, currentSettings.displayHeight, app.renderer.resolution
+    );
     flatTerrain.setMetrics(
       currentMetrics.width,
       currentMetrics.height,
@@ -378,12 +415,18 @@ async function bootstrap(): Promise<void> {
 
   const applySettings = (next: AvatarSettings): void => {
     const prevEnv = currentSettings.showEnvironment;
+    const wasPaused = currentSettings.paused;
     currentSettings = { ...next };
     controller.setPaused(next.paused);
     controller.setDisplayHeight(next.displayHeight);
+    if (!next.showEnvironment) {
+      lanternPickupRequested = false;
+      if (lantern?.carried) setLanternDown();
+    }
     sceneRenderer.setEnvironmentVisible(next.showEnvironment);
     sceneRenderer.setWaterAnimated(next.animatedWater);
     sceneRenderer.setLighting(next.lightingPreset, next.lanternLight);
+    sceneRenderer.setCottage(next.cottageSeason, next.cottageVisible, next.chimneySmoke);
     if (!next.lightFollowsMouse) sceneRenderer.setLightDirection();
     if (prevEnv !== next.showEnvironment) {
       controller.setTerrain(next.showEnvironment ? sceneRenderer.terrain : flatTerrain);
@@ -391,11 +434,16 @@ async function bootstrap(): Promise<void> {
     debugGraphics.visible = next.debugSkeleton;
     sceneRenderer.setDebugVisible(next.debugSkeleton);
     syncTerrainLayout();
+    if (wasPaused && !next.paused && lanternPickupRequested) walkToLantern();
   };
 
   const applyMetrics = (metrics: WindowMetrics): void => {
+    if (app.renderer.resolution !== metrics.scaleFactor) {
+      app.renderer.resize(metrics.width, metrics.height, metrics.scaleFactor);
+    }
     currentMetrics = { ...metrics };
     syncTerrainLayout();
+    if (lanternPickupRequested) walkToLantern();
   };
 
   syncTerrainLayout();
@@ -412,8 +460,8 @@ async function bootstrap(): Promise<void> {
 
   window.avatarAPI.onSettingsChange(applySettings);
   window.avatarAPI.onWindowMetrics(applyMetrics);
-  window.avatarAPI.onLightDirection((x, y) => {
-    if (currentSettings.lightFollowsMouse) sceneRenderer.setLightDirection(x, y);
+  window.avatarAPI.onLightDirection(x => {
+    if (currentSettings.lightFollowsMouse) sceneRenderer.setLightDirection(x);
   });
 
   // Cached click-through flag so we only send IPC when the state flips
@@ -426,7 +474,10 @@ async function bootstrap(): Promise<void> {
     window.avatarAPI.setIgnoreMouseEvents(ignore);
   };
 
-  const testInteractiveHit = (clientX: number, clientY: number): 'avatar' | 'ground' | null => {
+  const testInteractiveHit = (clientX: number, clientY: number): 'lantern' | 'avatar' | 'ground' | null => {
+    if (currentSettings.showEnvironment && lantern?.hitTest(clientX, clientY)) {
+      return 'lantern';
+    }
     if (rig.hitTest(clientX, clientY)) {
       return 'avatar';
     }
@@ -464,7 +515,7 @@ async function bootstrap(): Promise<void> {
     }
 
     const hitKind = testInteractiveHit(e.clientX, e.clientY);
-    document.body.style.cursor = hitKind === 'avatar' ? 'grab' : hitKind === 'ground' ? 'pointer' : 'default';
+    document.body.style.cursor = hitKind === 'avatar' ? 'grab' : hitKind ? 'pointer' : 'default';
     setMouseIgnored(hitKind === null);
   });
 
@@ -478,6 +529,16 @@ async function bootstrap(): Promise<void> {
     }
 
     if (e.button === 0) {
+      if (hitKind === 'lantern' && lantern) {
+        if (lantern.carried) {
+          setLanternDown();
+        } else {
+          lanternPickupRequested = true;
+          if (Math.abs(controller.x - lantern.screenX) > lanternReach()) walkToLantern();
+        }
+        return;
+      }
+      lanternPickupRequested = false;
       if (hitKind === 'ground') {
         controller.setWalkDestination(e.clientX);
         return;
@@ -503,7 +564,7 @@ async function bootstrap(): Promise<void> {
 
     if (e) {
       const hitKind = testInteractiveHit(e.clientX, e.clientY);
-      document.body.style.cursor = hitKind === 'avatar' ? 'grab' : hitKind === 'ground' ? 'pointer' : 'default';
+      document.body.style.cursor = hitKind === 'avatar' ? 'grab' : hitKind ? 'pointer' : 'default';
       setMouseIgnored(hitKind === null);
     } else {
       document.body.style.cursor = 'default';
@@ -528,6 +589,8 @@ async function bootstrap(): Promise<void> {
     if (debugGraphics.visible) {
       rig.drawDebug(debugGraphics, controller.debugTargets);
     }
+    updateLantern();
+    sceneRenderer.renderEffects(app.renderer);
     if (!notifiedReady) {
       notifiedReady = true;
       window.avatarAPI.notifyReady();

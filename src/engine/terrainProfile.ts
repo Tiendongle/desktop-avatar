@@ -17,6 +17,13 @@ function smoothstep(t: number): number {
   return c * c * (3 - 2 * c);
 }
 
+interface GroundReflection {
+  leftEdge: number;
+  rightEdge: number;
+  leftSpan: number;
+  rightSpan: number;
+}
+
 export class FlatTerrainSampler implements TerrainSampler {
   private canvasWidth = 1280;
   private groundY = 280;
@@ -53,6 +60,7 @@ export class SceneTerrainProfile implements TerrainSampler {
   private readonly canonicalWalkBounds: [number, number];
   private readonly canonicalPOIs: PointOfInterestDef[];
   private readonly landingSeat: DeckLandingSeatDef | null;
+  private groundExtension = 0;
 
   private viewport: ViewportTransform = {
     offsetX: 0,
@@ -65,7 +73,8 @@ export class SceneTerrainProfile implements TerrainSampler {
   constructor(
     terrainDef: TerrainSplineDef,
     pointsOfInterest: PointOfInterestDef[],
-    landingSeat: DeckLandingSeatDef | null = null
+    landingSeat: DeckLandingSeatDef | null = null,
+    private readonly groundReflection?: GroundReflection
   ) {
     this.points = terrainDef.points.map(([x, y]) => [x, y]);
     this.canonicalWalkBounds = [...terrainDef.walkBounds] as [number, number];
@@ -83,8 +92,9 @@ export class SceneTerrainProfile implements TerrainSampler {
     });
   }
 
-  public setViewport(viewport: ViewportTransform): void {
+  public setViewport(viewport: ViewportTransform, groundExtension = 0): void {
     this.viewport = { ...viewport };
+    this.groundExtension = groundExtension;
   }
 
   public screenToCanonicalX(screenX: number): number {
@@ -102,6 +112,7 @@ export class SceneTerrainProfile implements TerrainSampler {
   public sampleCanonicalY(canonicalX: number): number {
     const pts = this.points;
     if (pts.length === 0) return 0;
+    canonicalX = this.reflectGroundX(canonicalX);
     if (canonicalX <= pts[0][0]) return pts[0][1] + this.getLandingSeatOffset(canonicalX);
     if (canonicalX >= pts[pts.length - 1][0]) {
       return pts[pts.length - 1][1] + this.getLandingSeatOffset(canonicalX);
@@ -127,6 +138,21 @@ export class SceneTerrainProfile implements TerrainSampler {
     return baseY + this.getLandingSeatOffset(canonicalX);
   }
 
+  private reflectGroundX(x: number): number {
+    if (!this.groundReflection) return x;
+    const { leftEdge, rightEdge, leftSpan, rightSpan } = this.groundReflection;
+    if (x >= leftEdge && x <= rightEdge) return x;
+    const onLeft = x < leftEdge;
+    const edge = onLeft ? leftEdge : rightEdge;
+    const span = onLeft ? leftSpan : rightSpan;
+    if (span <= 0) return edge;
+
+    // Match the mirrored UV sampling in the ground layer shader.
+    const phase = Math.abs(x - edge) % (2 * span);
+    const inward = Math.min(phase, 2 * span - phase);
+    return edge + (onLeft ? inward : -inward);
+  }
+
   private getLandingSeatOffset(canonicalX: number): number {
     if (!this.landingSeat || this.landingSeat.offsetY === 0) return 0;
     const w = 1 - smoothstep((canonicalX - this.landingSeat.startX) / Math.max(1, this.landingSeat.spanX));
@@ -147,8 +173,8 @@ export class SceneTerrainProfile implements TerrainSampler {
   }
 
   public getWalkBounds(): { minX: number; maxX: number } {
-    const rawMin = this.viewport.offsetX + this.canonicalWalkBounds[0] * this.viewport.scale;
-    const rawMax = this.viewport.offsetX + this.canonicalWalkBounds[1] * this.viewport.scale;
+    const rawMin = this.viewport.offsetX + (this.canonicalWalkBounds[0] - this.groundExtension) * this.viewport.scale;
+    const rawMax = this.viewport.offsetX + (this.canonicalWalkBounds[1] + this.groundExtension) * this.viewport.scale;
     const minX = clamp(rawMin, 16, Math.max(16, this.viewport.width - 16));
     const maxX = clamp(rawMax, minX, Math.max(minX, this.viewport.width - 16));
     return { minX, maxX };
@@ -158,18 +184,22 @@ export class SceneTerrainProfile implements TerrainSampler {
     const bounds = this.getWalkBounds();
     return this.canonicalPOIs.map((poi) => ({
       id: poi.id,
-      x: clamp(this.viewport.offsetX + poi.x * this.viewport.scale, bounds.minX, bounds.maxX),
+      x: clamp(this.viewport.offsetX + this.getPointX(poi) * this.viewport.scale, bounds.minX, bounds.maxX),
       kind: poi.kind,
       weight: poi.weight,
     }));
+  }
+
+  private getPointX(poi: PointOfInterestDef): number {
+    return poi.x + this.groundExtension * (poi.extensionOffset ?? 0);
   }
 
   public drawDebugGuide(graphics: PIXI.Graphics): void {
     graphics.clear();
     if (this.points.length === 0) return;
 
-    const minX = this.points[0][0];
-    const maxX = this.points[this.points.length - 1][0];
+    const minX = this.points[0][0] - this.groundExtension;
+    const maxX = this.points[this.points.length - 1][0] + this.groundExtension;
     const step = 4;
 
     graphics.moveTo(minX, this.sampleCanonicalY(minX));
@@ -180,8 +210,8 @@ export class SceneTerrainProfile implements TerrainSampler {
     graphics.stroke({ width: 1.5, color: 0xffca65, alpha: 0.92 });
 
     for (const poi of this.canonicalPOIs) {
-      const y = this.sampleCanonicalY(poi.x);
-      graphics.circle(poi.x, y, 2.5);
+      const x = this.getPointX(poi);
+      graphics.circle(x, this.sampleCanonicalY(x), 2.5);
       graphics.fill({ color: 0x38bdf8, alpha: 0.9 });
     }
   }

@@ -1,8 +1,9 @@
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, Tray } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import { sceneAssetPaths, type SceneManifest } from '../src/engine/types';
+import { cottageSeasons, sceneAssetPaths, type SceneManifest } from '../src/engine/types';
 import type { AvatarSettings, CaptureMode, RigManifest, WindowMetrics } from '../src/rig/types';
+import { avatarSizes, defaultAvatarSettings, lightingPresets, loadPreferences, savePreferences } from './preferences';
 
 const STRIP_HEIGHT = 280;
 const captureStripPath = process.env.AVATAR_CAPTURE_STRIP || '';
@@ -14,22 +15,22 @@ const captureMode: CaptureMode = captureScenePath
     ? 'walk'
     : 'none';
 
-const settings: AvatarSettings = {
-  paused: false,
-  displayHeight: 96,
-  debugSkeleton: false,
-  alwaysOnTop: true,
-  showEnvironment: true,
-  animatedWater: true,
-  lightingPreset: 'Day',
-  lightFollowsMouse: false,
-  lanternLight: false,
-  clickGroundToWalk: false,
-};
+const settings: AvatarSettings = { ...defaultAvatarSettings };
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let lightTimer: ReturnType<typeof setInterval> | undefined;
+let selectedDisplayId: number | undefined;
+let preferredDisplayId: number | undefined;
+
+function saveCurrentPreferences(): void {
+  if (!captureOutputPath) savePreferences(app.getPath('userData'), { settings, preferredDisplayId });
+}
+
+function getOverlayDisplay(): Electron.Display {
+  return screen.getAllDisplays().find(display => display.id === selectedDisplayId)
+    ?? screen.getPrimaryDisplay();
+}
 
 function syncMouseLight(): void {
   clearInterval(lightTimer);
@@ -37,18 +38,15 @@ function syncMouseLight(): void {
   if (!target || target.isDestroyed() || captureOutputPath || !settings.lightFollowsMouse ||
       !settings.showEnvironment || settings.lightingPreset === 'Off') return;
 
+  const { workArea: area } = getOverlayDisplay();
   let lastX: number;
-  let lastY: number;
   const update = () => {
-    // Electron returns both coordinates in desktop DIPs, even for a click-through window.
-    const point = screen.getCursorScreenPoint();
-    const area = screen.getDisplayNearestPoint(point).workArea;
-    const x = Math.max(-1, Math.min(1, 2 * (point.x - area.x) / area.width - 1));
-    const y = Math.max(-1, Math.min(1, 2 * (point.y - area.y) / area.height - 1));
-    if (lastX === x && lastY === y) return;
+    // The cursor and work area are both in desktop DIPs, even for a click-through window.
+    const { x: cursorX } = screen.getCursorScreenPoint();
+    const x = Math.max(-1, Math.min(1, 2 * (cursorX - area.x) / area.width - 1));
+    if (lastX === x) return;
     lastX = x;
-    lastY = y;
-    target.webContents.send('avatar:light-direction', x, y);
+    target.webContents.send('avatar:light-direction', x);
   };
   update();
   lightTimer = setInterval(update, 1000 / 30);
@@ -62,15 +60,22 @@ function getScenesDir(): string {
   return path.join(app.getAppPath(), 'assets', 'scenes');
 }
 
-function getOverlayBounds(): Electron.Rectangle {
-  const { workArea } = screen.getPrimaryDisplay();
-  const height = Math.min(STRIP_HEIGHT, workArea.height);
+function getOverlayBounds({ workArea } = getOverlayDisplay()): Electron.Rectangle {
+  // Reserve space for the roof and plume while keeping the scene at the same desktop baseline.
+  const cottageHeight = settings.showEnvironment && settings.cottageVisible
+    ? Math.ceil(settings.displayHeight * (settings.chimneySmoke ? 4.2 : 2.0) + 72) : 0;
+  const height = Math.min(Math.max(STRIP_HEIGHT, cottageHeight), workArea.height);
   return {
     x: workArea.x,
     y: workArea.y + workArea.height - height,
     width: workArea.width,
     height,
   };
+}
+
+function getWindowMetrics(display = getOverlayDisplay()): WindowMetrics {
+  const { width, height } = win && !win.isDestroyed() ? win.getBounds() : getOverlayBounds(display);
+  return { width, height, scaleFactor: display.scaleFactor };
 }
 
 function applyAlwaysOnTop(targetWin: BrowserWindow, enabled: boolean): void {
@@ -86,8 +91,10 @@ function applyAlwaysOnTop(targetWin: BrowserWindow, enabled: boolean): void {
 }
 
 function broadcastSettings(): void {
+  saveCurrentPreferences();
   if (win && !win.isDestroyed()) {
     win.webContents.send('avatar:settings', { ...settings });
+    if (win.getBounds().height !== getOverlayBounds().height) repositionOverlay();
   }
   syncMouseLight();
   refreshTrayMenu();
@@ -95,14 +102,44 @@ function broadcastSettings(): void {
 
 function repositionOverlay(): void {
   if (!win || win.isDestroyed()) return;
-  const bounds = getOverlayBounds();
-  win.setBounds(bounds);
-  const metrics: WindowMetrics = { width: bounds.width, height: bounds.height };
-  win.webContents.send('avatar:metrics', metrics);
+  const display = getOverlayDisplay();
+  win.setBounds(getOverlayBounds(display));
+  win.webContents.send('avatar:metrics', getWindowMetrics(display));
   syncMouseLight();
 }
 
+function updateDisplays(): void {
+  if (!screen.getAllDisplays().some(display => display.id === selectedDisplayId)) {
+    selectedDisplayId = undefined;
+  }
+  repositionOverlay();
+  refreshTrayMenu();
+}
+
 function buildContextMenu(): Menu {
+  const displays = screen.getAllDisplays().sort((a, b) =>
+    a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y || a.id - b.id);
+  const primaryId = screen.getPrimaryDisplay().id;
+  const activeId = getOverlayDisplay().id;
+  const monitorMenu: Electron.MenuItemConstructorOptions[] = displays.length > 1 ? [{
+    label: 'Monitor',
+    submenu: displays.map((display, index) => {
+      const name = display.label ? ` · ${display.label}` : '';
+      const primary = display.id === primaryId ? ' · Primary' : '';
+      return {
+        label: `Monitor ${index + 1}${name} (${display.size.width} × ${display.size.height})${primary}`,
+        type: 'radio',
+        checked: display.id === activeId,
+        click: () => {
+          selectedDisplayId = display.id;
+          preferredDisplayId = display.id;
+          saveCurrentPreferences();
+          updateDisplays();
+        },
+      };
+    }),
+  }] : [];
+
   return Menu.buildFromTemplate([
     {
       label: settings.paused ? 'Resume Walking' : 'Pause Walking',
@@ -112,46 +149,18 @@ function buildContextMenu(): Menu {
       },
     },
     { type: 'separator' },
+    ...monitorMenu,
     {
       label: 'Size',
-      submenu: [
-        {
-          label: 'Tiny (72px)',
-          type: 'radio',
-          checked: settings.displayHeight === 72,
-          click: () => {
-            settings.displayHeight = 72;
-            broadcastSettings();
-          },
+      submenu: avatarSizes.map(({ name, height }) => ({
+        label: `${name} (${height}px)`,
+        type: 'radio' as const,
+        checked: settings.displayHeight === height,
+        click: () => {
+          settings.displayHeight = height;
+          broadcastSettings();
         },
-        {
-          label: 'Compact (96px)',
-          type: 'radio',
-          checked: settings.displayHeight === 96,
-          click: () => {
-            settings.displayHeight = 96;
-            broadcastSettings();
-          },
-        },
-        {
-          label: 'Medium (128px)',
-          type: 'radio',
-          checked: settings.displayHeight === 128,
-          click: () => {
-            settings.displayHeight = 128;
-            broadcastSettings();
-          },
-        },
-        {
-          label: 'Large (168px)',
-          type: 'radio',
-          checked: settings.displayHeight === 168,
-          click: () => {
-            settings.displayHeight = 168;
-            broadcastSettings();
-          },
-        },
-      ],
+      })),
     },
     {
       label: 'Environment',
@@ -167,7 +176,7 @@ function buildContextMenu(): Menu {
         },
         {
           label: 'Lighting',
-          submenu: (['Off', 'Day', 'Dusk', 'Night'] as const).map(preset => ({
+          submenu: lightingPresets.map(preset => ({
             label: preset,
             type: 'radio' as const,
             checked: settings.lightingPreset === preset,
@@ -205,6 +214,31 @@ function buildContextMenu(): Menu {
             settings.animatedWater = item.checked;
             broadcastSettings();
           },
+        },
+        {
+          label: 'Cottage',
+          submenu: [
+            {
+              label: 'Show Cottage',
+              type: 'checkbox',
+              checked: settings.cottageVisible,
+              click: item => { settings.cottageVisible = item.checked; broadcastSettings(); },
+            },
+            {
+              label: 'Chimney Smoke',
+              type: 'checkbox',
+              enabled: settings.cottageVisible,
+              checked: settings.chimneySmoke,
+              click: item => { settings.chimneySmoke = item.checked; broadcastSettings(); },
+            },
+            { type: 'separator' },
+            ...cottageSeasons.map(season => ({
+              label: season[0].toUpperCase() + season.slice(1),
+              type: 'radio' as const,
+              checked: settings.cottageSeason === season,
+              click: () => { settings.cottageSeason = season; broadcastSettings(); },
+            })),
+          ],
         },
         {
           label: 'Click Ground to Walk',
@@ -280,7 +314,7 @@ function createOverlayWindow(): void {
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
-    alwaysOnTop: true,
+    alwaysOnTop: settings.alwaysOnTop,
     focusable: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -313,12 +347,8 @@ function createOverlayWindow(): void {
 
   win.webContents.on('did-finish-load', () => {
     if (!win || win.isDestroyed()) return;
-    const current = win.getBounds();
     win.webContents.send('avatar:settings', { ...settings });
-    win.webContents.send('avatar:metrics', {
-      width: current.width,
-      height: current.height,
-    });
+    win.webContents.send('avatar:metrics', getWindowMetrics());
   });
 
   win.loadFile(path.join(__dirname, 'index.html'));
@@ -344,11 +374,15 @@ function registerIpc(): void {
     const manifestPath = path.join(rigDir, 'rig.json');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as RigManifest;
     const partBuffers: Record<string, Uint8Array> = {};
+    const normalBuffers: Record<string, Uint8Array> = {};
     for (const [partName, partDef] of Object.entries(manifest.parts)) {
       const partPath = path.join(rigDir, partDef.path);
       partBuffers[partName] = new Uint8Array(fs.readFileSync(partPath));
+      if (partDef.normalPath) {
+        normalBuffers[partName] = new Uint8Array(fs.readFileSync(path.join(rigDir, partDef.normalPath)));
+      }
     }
-    return { manifest, partBuffers };
+    return { manifest, partBuffers, normalBuffers };
   });
 
   ipcMain.handle('avatar:load-scene-data', (_event, sceneId = 'river-crossing') => {
@@ -373,7 +407,10 @@ function registerIpc(): void {
 
   ipcMain.on('avatar:ready', () => {
     console.log('[desktop-avatar] Renderer ready');
-    if (win && !win.isDestroyed()) win.webContents.send('avatar:settings', { ...settings });
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('avatar:settings', { ...settings });
+      win.webContents.send('avatar:metrics', getWindowMetrics());
+    }
     syncMouseLight();
     if (process.env.AVATAR_SMOKE_TEST === '1') {
       setTimeout(() => {
@@ -382,14 +419,11 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.handle('avatar:get-initial-state', () => {
-    const bounds = win && !win.isDestroyed() ? win.getBounds() : getOverlayBounds();
-    return {
-      settings: { ...settings },
-      metrics: { width: bounds.width, height: bounds.height },
-      captureMode,
-    };
-  });
+  ipcMain.handle('avatar:get-initial-state', () => ({
+    settings: { ...settings },
+    metrics: getWindowMetrics(),
+    captureMode,
+  }));
 
   ipcMain.on('avatar:save-capture-strip', (_event, pngDataUrl: string) => {
     if (!captureOutputPath) return;
@@ -414,13 +448,17 @@ if (!gotSingleInstanceLock) {
 
     registerIpc();
     if (!captureOutputPath) {
+      const saved = loadPreferences(app.getPath('userData'));
+      Object.assign(settings, saved.settings);
+      preferredDisplayId = saved.preferredDisplayId;
+      selectedDisplayId = screen.getAllDisplays().find(display => display.id === preferredDisplayId)?.id;
       createTray();
     }
     createOverlayWindow();
 
-    screen.on('display-metrics-changed', repositionOverlay);
-    screen.on('display-added', repositionOverlay);
-    screen.on('display-removed', repositionOverlay);
+    screen.on('display-metrics-changed', updateDisplays);
+    screen.on('display-added', updateDisplays);
+    screen.on('display-removed', updateDisplays);
   });
 
   app.on('window-all-closed', () => {
