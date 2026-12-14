@@ -5,6 +5,7 @@ import { SceneLantern } from './sceneLantern';
 import { sceneAssetPaths, sceneTextureVariants, type CottageSeason, type LightingPreset, type SceneBundle, type SceneManifest,
   type SceneLayerDef, type SceneMaterial, type ScenePlane, type ViewportTransform } from './types';
 import { litLayer, materialResources, placeSceneQuad, SceneLighting } from './sceneLighting';
+import type { CycleAnchor } from './dayNightCycle';
 import { WaterSurface } from './waterShader';
 
 const MAX_DESKTOP_SCALE = 1.85;
@@ -42,6 +43,7 @@ export class SceneRenderer {
   private readonly waterSurfaces: WaterSurface[] = [];
   private readonly debugGraphics = new PIXI.Graphics();
   private environmentVisible = true;
+  private envAlpha = 1;
   private groundExtensionWidth = 0;
 
   private viewport: ViewportTransform = {
@@ -63,7 +65,8 @@ export class SceneRenderer {
     public readonly lantern: SceneLantern | undefined,
     private readonly groundLayers: LitSceneLayer[],
     private readonly meadowLayers: LitSceneLayer[],
-    private readonly variantLayers: TextureVariantLayer[]
+    private readonly variantLayers: TextureVariantLayer[],
+    private readonly unlitDisplays: PIXI.Container[]
   ) {
     this.manifest = manifest;
     this.terrain = terrain;
@@ -136,6 +139,7 @@ export class SceneRenderer {
     const groundLayers: LitSceneLayer[] = [];
     const meadowLayers: LitSceneLayer[] = [];
     const variantLayers: TextureVariantLayer[] = [];
+    const unlitDisplays: PIXI.Container[] = [];
 
     for (const waterDef of manifest.waterRegions) {
       const waterBitmap = bitmaps.get(waterDef.texturePath);
@@ -239,6 +243,7 @@ export class SceneRenderer {
         const sprite = new PIXI.Sprite(texture);
         sprite.position.set(layerDef.offsetX ?? 0, layerDef.offsetY ?? 0);
         sprite.setSize(layerDef.width ?? texture.width, layerDef.height ?? texture.height);
+        unlitDisplays.push(sprite);
         display = sprite;
       }
       const target = layerDef.plane === 'foreground' ? frontItems : backItems;
@@ -254,7 +259,7 @@ export class SceneRenderer {
       backItems.push({ sortKey: planeRank('midground_back'), display: cottage.container });
     }
     return new SceneRenderer(manifest, terrain, backItems, frontItems, waterSurfaces, lighting, cottage, lantern,
-      groundLayers, meadowLayers, variantLayers);
+      groundLayers, meadowLayers, variantLayers, unlitDisplays);
   }
 
   public resize(canvasWidth: number, canvasHeight: number, fernHeight?: number, pixelRatio = 1): ViewportTransform {
@@ -338,33 +343,66 @@ export class SceneRenderer {
   }
 
   public update(dt: number, paused: boolean): void {
-    if (!this.environmentVisible) return;
-    for (const water of this.waterSurfaces) {
-      water.update(dt, paused);
+    const targetEnv = this.environmentVisible ? 1 : 0;
+    const diff = targetEnv - this.envAlpha;
+    if (Math.abs(diff) <= 0.004) {
+      this.envAlpha = targetEnv;
+    } else {
+      this.envAlpha += diff * (1 - Math.exp(-Math.max(0, dt) * 12));
     }
-    if (!paused) {
-      this.lighting.update(dt);
-      this.cottage?.update(dt);
+    this.applyEnvAlpha();
+
+    this.lighting.update(dt, paused);
+    this.cottage?.update(dt, paused);
+    if (this.envAlpha > 0.001) {
+      for (const water of this.waterSurfaces) {
+        water.update(dt, paused);
+      }
     }
   }
 
   public renderEffects(renderer: PIXI.Renderer): void {
-    if (this.environmentVisible) this.cottage?.renderEffects(renderer);
+    if (this.envAlpha > 0.001) this.cottage?.renderEffects(renderer);
   }
 
-  public setCottage(season: CottageSeason, visible: boolean, smoke: boolean): void {
-    this.cottage?.setAppearance(season, visible, smoke);
+  public setCottage(season: CottageSeason, visible: boolean, smoke: boolean, immediate = false): void {
+    this.cottage?.setAppearance(season, visible, smoke, immediate);
   }
 
-  public setEnvironmentVisible(visible: boolean): void {
+  public setEnvironmentVisible(visible: boolean, immediate = false): void {
     this.environmentVisible = visible;
-    this.lighting.setRigLightingEnabled(visible);
+    this.lighting.setRigLightingEnabled(visible, immediate);
+    if (immediate) {
+      this.envAlpha = visible ? 1 : 0;
+      this.applyEnvAlpha();
+      if (!visible) {
+        this.debugGraphics.clear();
+      } else if (this.debugContainer.visible) {
+        this.terrain.drawDebugGuide(this.debugGraphics);
+      }
+      return;
+    }
+    this.backContainer.visible = true;
+    this.frontContainer.visible = true;
+    if (visible && this.debugContainer.visible) {
+      this.terrain.drawDebugGuide(this.debugGraphics);
+    }
+  }
+
+  private applyEnvAlpha(): void {
+    const visible = this.envAlpha > 0.001;
     this.backContainer.visible = visible;
     this.frontContainer.visible = visible;
-    if (!visible) {
+    this.lighting.setEnvAlpha(this.envAlpha);
+    for (const water of this.waterSurfaces) {
+      water.setOpacity(this.envAlpha);
+    }
+    for (const item of this.unlitDisplays) {
+      item.alpha = this.envAlpha;
+    }
+    this.debugContainer.alpha = this.envAlpha;
+    if (!visible && !this.environmentVisible) {
       this.debugGraphics.clear();
-    } else if (this.debugContainer.visible) {
-      this.terrain.drawDebugGuide(this.debugGraphics);
     }
   }
 
@@ -372,18 +410,42 @@ export class SceneRenderer {
     return this.environmentVisible;
   }
 
-  public setWaterAnimated(animated: boolean): void {
+  public setWaterAnimated(animated: boolean, immediate = false): void {
     for (const water of this.waterSurfaces) {
-      water.setAnimated(animated);
+      water.setAnimated(animated, immediate);
     }
   }
 
-  public setLighting(preset: LightingPreset, lantern: boolean): void {
-    this.lighting.setPreset(preset, lantern);
+  public setLighting(preset: LightingPreset, lantern: boolean, immediate = false): void {
+    this.lighting.setPreset(preset, lantern, immediate);
+  }
+
+  public setDayNightCycle(
+    enabled: boolean,
+    followLocal: boolean,
+    transitionSeconds: number,
+    anchor: CycleAnchor,
+    immediate = false
+  ): void {
+    this.lighting.setDayNightCycle(enabled, followLocal, transitionSeconds, anchor, immediate);
+  }
+
+  public setMouseFollowActive(active: boolean): void {
+    this.lighting.setMouseFollowActive(active);
   }
 
   public setLightDirection(x?: number, y?: number): void {
     this.lighting.setDirection(x, y);
+  }
+
+  public setHoverOverflow(
+    enabled: boolean,
+    reserveLineY: number,
+    cursorX: number,
+    cursorY: number,
+    cursorInside: boolean
+  ): void {
+    this.lighting.setHoverOverflow(enabled, reserveLineY, cursorX, cursorY, cursorInside);
   }
 
   public putLanternDown(screenX: number): void {
@@ -403,7 +465,7 @@ export class SceneRenderer {
   }
 
   public hitTestWalkable(clientX: number, clientY: number): boolean {
-    if (!this.environmentVisible) return false;
+    if (!this.environmentVisible || this.envAlpha < 0.25) return false;
     const { minX, maxX } = this.terrain.getWalkBounds();
     const edgePad = 32 * this.viewport.scale;
     if (clientX < minX - edgePad || clientX > maxX + edgePad) {
@@ -411,5 +473,15 @@ export class SceneRenderer {
     }
     const surfaceY = this.terrain.getSurfaceY(clientX);
     return clientY >= surfaceY - 24 * this.viewport.scale && clientY <= this.viewport.height;
+  }
+
+  public hitTestCottage(clientX: number, clientY: number): boolean {
+    if (!this.environmentVisible || this.envAlpha < 0.25 || !this.cottage) return false;
+    return this.cottage.hitTest(clientX, clientY, this.viewport);
+  }
+
+  public getCottageScreenBounds(): { x: number; y: number; width: number; height: number } | null {
+    if (!this.environmentVisible || this.envAlpha < 0.25 || !this.cottage) return null;
+    return this.cottage.getScreenBounds(this.viewport);
   }
 }

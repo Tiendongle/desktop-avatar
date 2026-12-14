@@ -1,5 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  DEFAULT_CYCLE_TRANSITION_SECONDS,
+  MAX_CYCLE_TRANSITION_SECONDS,
+  MIN_CYCLE_TRANSITION_SECONDS,
+} from '../src/engine/dayNightCycle';
 import { cottageSeasons } from '../src/engine/types';
 import type { AvatarSettings } from '../src/rig/types';
 
@@ -28,6 +33,13 @@ export const defaultAvatarSettings: Readonly<AvatarSettings> = {
   cottageSeason: 'summer',
   chimneySmoke: true,
   clickGroundToWalk: false,
+  reserveScreenSpace: false,
+  reserveScreenHeight: null,
+  hideOnFullscreen: true,
+  fadeOverflowOnHover: true,
+  dayNightCycle: false,
+  dayNightFollowLocal: false,
+  dayNightTransitionSeconds: DEFAULT_CYCLE_TRANSITION_SECONDS,
 };
 
 interface Preferences {
@@ -55,6 +67,19 @@ export function loadPreferences(userData: string): Preferences {
           settings.lightingPreset = lightingPresets.find(preset => preset === value) ?? settings.lightingPreset;
         } else if (key === 'cottageSeason') {
           settings.cottageSeason = cottageSeasons.find(season => season === value) ?? settings.cottageSeason;
+        } else if (key === 'reserveScreenHeight') {
+          if (value === null) {
+            settings.reserveScreenHeight = null;
+          } else if (typeof value === 'number' && Number.isFinite(value)) {
+            settings.reserveScreenHeight = Math.max(40, Math.min(2000, Math.round(value)));
+          }
+        } else if (key === 'dayNightTransitionSeconds') {
+          if (typeof value === 'number' && Number.isFinite(value)) {
+            settings.dayNightTransitionSeconds = Math.max(
+              MIN_CYCLE_TRANSITION_SECONDS,
+              Math.min(MAX_CYCLE_TRANSITION_SECONDS, Math.round(value))
+            );
+          }
         } else if (typeof value === 'boolean') {
           settings[key] = value;
         }

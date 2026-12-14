@@ -6,7 +6,15 @@ node_modules/
 !/dist/main.cjs.map
 !/dist/preload.cjs
 !/dist/preload.cjs.map
+!/dist/settingsPreload.cjs
+!/dist/settingsPreload.cjs.map
 !/dist/renderer.js
 !/dist/renderer.js.map
+!/dist/settingsPanel.html
+!/dist/settingsPanel.js
+!/dist/settingsPanel.js.map
 release/
+!/release/*.zip
+!/release/*.dmg
+!/release/*.exe
 temp/

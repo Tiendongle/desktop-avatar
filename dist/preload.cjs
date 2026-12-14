@@ -9,6 +9,9 @@ var api = {
   showContextMenu: () => {
     import_electron.ipcRenderer.send("avatar:show-context-menu");
   },
+  openSettings: (anchor) => {
+    import_electron.ipcRenderer.send("avatar:open-settings", anchor);
+  },
   loadRigData: () => import_electron.ipcRenderer.invoke("avatar:load-rig-data"),
   loadSceneData: (sceneId = "river-crossing") => import_electron.ipcRenderer.invoke("avatar:load-scene-data", sceneId),
   getInitialState: () => import_electron.ipcRenderer.invoke("avatar:get-initial-state"),
@@ -36,6 +39,26 @@ var api = {
     const listener = (_event, x) => cb(x);
     import_electron.ipcRenderer.on("avatar:light-direction", listener);
     return () => import_electron.ipcRenderer.removeListener("avatar:light-direction", listener);
+  },
+  onReservePreview: (cb) => {
+    const listener = (_event, preview) => cb(preview);
+    import_electron.ipcRenderer.on("avatar:reserve-preview", listener);
+    return () => import_electron.ipcRenderer.removeListener("avatar:reserve-preview", listener);
+  },
+  onReserveState: (cb) => {
+    const listener = (_event, state) => cb(state);
+    import_electron.ipcRenderer.on("avatar:reserve-state", listener);
+    return () => import_electron.ipcRenderer.removeListener("avatar:reserve-state", listener);
+  },
+  onCursorOverlay: (cb) => {
+    const listener = (_event, point) => cb(point);
+    import_electron.ipcRenderer.on("avatar:cursor", listener);
+    return () => import_electron.ipcRenderer.removeListener("avatar:cursor", listener);
+  },
+  onCycleAnchor: (cb) => {
+    const listener = (_event, anchor) => cb(anchor);
+    import_electron.ipcRenderer.on("avatar:cycle-anchor", listener);
+    return () => import_electron.ipcRenderer.removeListener("avatar:cycle-anchor", listener);
   }
 };
 import_electron.contextBridge.exposeInMainWorld("avatarAPI", api);

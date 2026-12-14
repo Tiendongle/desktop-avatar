@@ -30,18 +30,31 @@
       "dist/**/*",
       "assets/rig/**/*",
       "assets/scenes/**/*",
+      "assets/ui/**/*",
       "!assets/rig/raw/**/*"
     ],
     "win": {
       "target": [
         "nsis",
         "portable"
+      ],
+      "extraResources": [
+        {
+          "from": "dist/win-appbar-helper.exe",
+          "to": "win-appbar-helper.exe"
+        }
       ]
     },
     "mac": {
       "target": [
         "dmg",
         "zip"
+      ],
+      "extraResources": [
+        {
+          "from": "dist/mac-window-guard",
+          "to": "mac-window-guard"
+        }
       ],
       "category": "public.app-category.utilities",
       "extendInfo": {

@@ -1,9 +1,10 @@
 import * as PIXI from 'pixi.js';
+import type { CycleAnchor } from './engine/dayNightCycle';
 import { SceneLighting } from './engine/sceneLighting';
 import { SceneRenderer } from './engine/sceneRenderer';
 import { FlatTerrainSampler } from './engine/terrainProfile';
 import { SkeletonRig } from './rig/skeletonRig';
-import type { AvatarAPI, AvatarSettings, WindowMetrics } from './rig/types';
+import type { AvatarAPI, AvatarSettings, CursorOverlayPoint, ReservePreviewState, ReserveState, WindowMetrics } from './rig/types';
 import { WalkController } from './rig/walkController';
 
 declare global {
@@ -65,7 +66,7 @@ function captureWalkStrip(
   debugGraphics: PIXI.Graphics
 ): void {
   const dt = 1 / 60;
-  sceneRenderer.setEnvironmentVisible(false);
+  sceneRenderer.setEnvironmentVisible(false, true);
   sceneRenderer.setDebugVisible(false);
   controller.setTerrain(flatTerrain);
   controller.setDisplayHeight(180);
@@ -211,8 +212,8 @@ function captureSceneShowcase(
   const canonicalToScreenX = (cx: number): number => vp.offsetX + cx * vp.scale;
   const stripPx = sceneRenderer.manifest.canonicalSize.height * vp.scale;
 
-  sceneRenderer.setEnvironmentVisible(true);
-  sceneRenderer.setWaterAnimated(true);
+  sceneRenderer.setEnvironmentVisible(true, true);
+  sceneRenderer.setWaterAnimated(true, true);
   sceneRenderer.setDebugVisible(false);
   debugGraphics.visible = false;
 
@@ -371,6 +372,41 @@ async function bootstrap(): Promise<void> {
 
   let currentSettings: AvatarSettings = { ...initialState.settings };
   let currentMetrics: WindowMetrics = { ...initialState.metrics };
+  let currentReserveState: ReserveState = { ...initialState.reserveState };
+  let currentCycleAnchor: CycleAnchor = { ...initialState.cycleAnchor };
+  let currentReservePreview: ReservePreviewState | null = null;
+  let lastCursor: CursorOverlayPoint = { x: 0, y: 0, inside: false };
+  let pointerDown = false;
+  const reserveGuideEl = document.getElementById('reserve-guide') as HTMLDivElement | null;
+  const reserveGuidePillEl = document.getElementById('reserve-guide-pill') as HTMLDivElement | null;
+
+  const syncHoverOverflow = (): void => {
+    const enabled = !isCapture && currentReserveState.active && currentSettings.fadeOverflowOnHover && !pointerDown;
+    const effectiveReservedHeight = currentReservePreview?.active
+      ? currentReservePreview.height
+      : currentReserveState.reservedHeight;
+    const reserveLineY = currentMetrics.height - effectiveReservedHeight;
+    sceneRenderer.setHoverOverflow(enabled, reserveLineY, lastCursor.x, lastCursor.y, lastCursor.inside);
+  };
+
+  const syncReserveGuide = (): void => {
+    if (!reserveGuideEl || !reserveGuidePillEl) return;
+    if (!currentReservePreview || !currentReservePreview.active) {
+      reserveGuideEl.classList.remove('is-visible');
+      return;
+    }
+    const theme = currentSettings.lightingPreset === 'Night'
+      ? 'night'
+      : currentSettings.lightingPreset === 'Dusk'
+        ? 'dusk'
+        : 'day';
+    reserveGuideEl.dataset.theme = theme;
+    reserveGuideEl.style.height = `${Math.max(1, Math.round(currentReservePreview.height))}px`;
+    const modeTag = currentReservePreview.isAuto ? 'Auto · ' : '';
+    const offTag = currentReservePreview.enabled ? '' : ' (Reserve Off)';
+    reserveGuidePillEl.textContent = `Reserved screen edge · ${modeTag}${Math.round(currentReservePreview.height)} px${offTag}`;
+    reserveGuideEl.classList.add('is-visible');
+  };
   const lantern = sceneRenderer.lantern;
   let lanternPickupRequested = false;
 
@@ -413,7 +449,7 @@ async function bootstrap(): Promise<void> {
     controller.setMetrics(currentMetrics.width, currentMetrics.height);
   };
 
-  const applySettings = (next: AvatarSettings): void => {
+  const applySettings = (next: AvatarSettings, immediate = false): void => {
     const prevEnv = currentSettings.showEnvironment;
     const wasPaused = currentSettings.paused;
     currentSettings = { ...next };
@@ -423,17 +459,27 @@ async function bootstrap(): Promise<void> {
       lanternPickupRequested = false;
       if (lantern?.carried) setLanternDown();
     }
-    sceneRenderer.setEnvironmentVisible(next.showEnvironment);
-    sceneRenderer.setWaterAnimated(next.animatedWater);
-    sceneRenderer.setLighting(next.lightingPreset, next.lanternLight);
-    sceneRenderer.setCottage(next.cottageSeason, next.cottageVisible, next.chimneySmoke);
-    if (!next.lightFollowsMouse) sceneRenderer.setLightDirection();
+    sceneRenderer.setEnvironmentVisible(next.showEnvironment, immediate);
+    sceneRenderer.setWaterAnimated(next.animatedWater, immediate);
+    sceneRenderer.setMouseFollowActive(next.lightFollowsMouse);
+    sceneRenderer.setLighting(next.lightingPreset, next.lanternLight, immediate);
+    sceneRenderer.setDayNightCycle(
+      !isCapture && next.dayNightCycle,
+      next.dayNightFollowLocal,
+      next.dayNightTransitionSeconds,
+      currentCycleAnchor,
+      immediate
+    );
+    sceneRenderer.setCottage(next.cottageSeason, next.cottageVisible, next.chimneySmoke, immediate);
+    if (!next.lightFollowsMouse && !next.dayNightCycle) sceneRenderer.setLightDirection();
     if (prevEnv !== next.showEnvironment) {
       controller.setTerrain(next.showEnvironment ? sceneRenderer.terrain : flatTerrain);
     }
     debugGraphics.visible = next.debugSkeleton;
     sceneRenderer.setDebugVisible(next.debugSkeleton);
     syncTerrainLayout();
+    syncReserveGuide();
+    syncHoverOverflow();
     if (wasPaused && !next.paused && lanternPickupRequested) walkToLantern();
   };
 
@@ -443,11 +489,12 @@ async function bootstrap(): Promise<void> {
     }
     currentMetrics = { ...metrics };
     syncTerrainLayout();
+    syncHoverOverflow();
     if (lanternPickupRequested) walkToLantern();
   };
 
   syncTerrainLayout();
-  applySettings(initialState.settings);
+  applySettings(initialState.settings, true);
 
   if (initialState.captureMode === 'walk') {
     captureWalkStrip(app, rig, controller, sceneRenderer, flatTerrain, debugGraphics);
@@ -458,10 +505,32 @@ async function bootstrap(): Promise<void> {
     return;
   }
 
-  window.avatarAPI.onSettingsChange(applySettings);
+  window.avatarAPI.onSettingsChange(next => applySettings(next));
   window.avatarAPI.onWindowMetrics(applyMetrics);
   window.avatarAPI.onLightDirection(x => {
     if (currentSettings.lightFollowsMouse) sceneRenderer.setLightDirection(x);
+  });
+  window.avatarAPI.onReservePreview(preview => {
+    currentReservePreview = preview;
+    syncReserveGuide();
+    syncHoverOverflow();
+  });
+  window.avatarAPI.onReserveState(state => {
+    currentReserveState = state;
+    syncHoverOverflow();
+  });
+  window.avatarAPI.onCursorOverlay(point => {
+    lastCursor = point;
+    syncHoverOverflow();
+  });
+  window.avatarAPI.onCycleAnchor(anchor => {
+    currentCycleAnchor = anchor;
+    sceneRenderer.setDayNightCycle(
+      currentSettings.dayNightCycle,
+      currentSettings.dayNightFollowLocal,
+      currentSettings.dayNightTransitionSeconds,
+      currentCycleAnchor
+    );
   });
 
   // Cached click-through flag so we only send IPC when the state flips
@@ -474,12 +543,26 @@ async function bootstrap(): Promise<void> {
     window.avatarAPI.setIgnoreMouseEvents(ignore);
   };
 
-  const testInteractiveHit = (clientX: number, clientY: number): 'lantern' | 'avatar' | 'ground' | null => {
+  const testInteractiveHit = (clientX: number, clientY: number): 'lantern' | 'avatar' | 'cottage' | 'ground' | null => {
+    if (
+      currentReserveState.active &&
+      currentSettings.fadeOverflowOnHover &&
+      clientY < currentMetrics.height - currentReserveState.reservedHeight
+    ) {
+      return null;
+    }
     if (currentSettings.showEnvironment && lantern?.hitTest(clientX, clientY)) {
       return 'lantern';
     }
     if (rig.hitTest(clientX, clientY)) {
       return 'avatar';
+    }
+    if (
+      currentSettings.showEnvironment &&
+      currentSettings.cottageVisible &&
+      sceneRenderer.hitTestCottage(clientX, clientY)
+    ) {
+      return 'cottage';
     }
     if (
       currentSettings.showEnvironment &&
@@ -491,7 +574,12 @@ async function bootstrap(): Promise<void> {
     return null;
   };
 
-  let pointerDown = false;
+  const cursorForHit = (hitKind: 'lantern' | 'avatar' | 'cottage' | 'ground' | null): string => {
+    if (hitKind === 'avatar') return 'grab';
+    if (hitKind === 'lantern' || hitKind === 'ground') return 'pointer';
+    return 'default';
+  };
+
   let dragged = false;
   let downX = 0;
   let downY = 0;
@@ -515,7 +603,7 @@ async function bootstrap(): Promise<void> {
     }
 
     const hitKind = testInteractiveHit(e.clientX, e.clientY);
-    document.body.style.cursor = hitKind === 'avatar' ? 'grab' : hitKind ? 'pointer' : 'default';
+    document.body.style.cursor = cursorForHit(hitKind);
     setMouseIgnored(hitKind === null);
   });
 
@@ -524,11 +612,25 @@ async function bootstrap(): Promise<void> {
     if (!hitKind) return;
 
     if (e.button === 2) {
+      if (hitKind === 'cottage') {
+        const bounds = sceneRenderer.getCottageScreenBounds();
+        const x = bounds ? Math.round(window.screenX + bounds.x + bounds.width * 0.5) : Math.round(e.screenX);
+        const y = bounds ? Math.round(window.screenY + bounds.y) : Math.round(e.screenY);
+        window.avatarAPI.openSettings({ x, y, fromCottage: true });
+        return;
+      }
       window.avatarAPI.showContextMenu();
       return;
     }
 
     if (e.button === 0) {
+      if (hitKind === 'cottage') {
+        lanternPickupRequested = false;
+        if (currentSettings.clickGroundToWalk && sceneRenderer.hitTestWalkable(e.clientX, e.clientY)) {
+          controller.setWalkDestination(e.clientX);
+        }
+        return;
+      }
       if (hitKind === 'lantern' && lantern) {
         if (lantern.carried) {
           setLanternDown();
@@ -548,12 +650,14 @@ async function bootstrap(): Promise<void> {
       downX = e.clientX;
       downY = e.clientY;
       setMouseIgnored(false);
+      syncHoverOverflow();
     }
   });
 
   const finishPointer = (e?: PointerEvent): void => {
     if (!pointerDown) return;
     pointerDown = false;
+    syncHoverOverflow();
 
     if (dragged) {
       dragged = false;
@@ -564,7 +668,7 @@ async function bootstrap(): Promise<void> {
 
     if (e) {
       const hitKind = testInteractiveHit(e.clientX, e.clientY);
-      document.body.style.cursor = hitKind === 'avatar' ? 'grab' : hitKind ? 'pointer' : 'default';
+      document.body.style.cursor = cursorForHit(hitKind);
       setMouseIgnored(hitKind === null);
     } else {
       document.body.style.cursor = 'default';

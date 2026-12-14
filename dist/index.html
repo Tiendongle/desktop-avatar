@@ -21,9 +21,85 @@
         display: block;
         background: transparent;
       }
+
+      .reserve-guide {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 160ms ease, height 80ms linear;
+        border-top: 2px dashed #c67b36;
+        background: linear-gradient(
+          to bottom,
+          rgba(198, 123, 54, 0.18) 0%,
+          rgba(198, 123, 54, 0.05) 100%
+        );
+        box-shadow: 0 -1px 0 rgba(251, 246, 236, 0.45);
+        z-index: 20;
+      }
+
+      .reserve-guide.is-visible {
+        opacity: 1;
+      }
+
+      .reserve-guide[data-theme='dusk'] {
+        border-top-color: #e7ae69;
+        background: linear-gradient(
+          to bottom,
+          rgba(231, 174, 105, 0.2) 0%,
+          rgba(231, 174, 105, 0.05) 100%
+        );
+        box-shadow: 0 -1px 0 rgba(54, 37, 29, 0.45);
+      }
+
+      .reserve-guide[data-theme='night'] {
+        border-top-color: #ffb946;
+        background: linear-gradient(
+          to bottom,
+          rgba(255, 185, 70, 0.2) 0%,
+          rgba(255, 185, 70, 0.05) 100%
+        );
+        box-shadow: 0 -1px 0 rgba(30, 38, 52, 0.5);
+      }
+
+      .reserve-guide__pill {
+        position: absolute;
+        top: 0;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        padding: 4px 12px;
+        border-radius: 999px;
+        border: 1.5px solid #8b6240;
+        background: #f5ecdc;
+        color: #3b281b;
+        font-family: 'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+        font-size: 11.5px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: 0.01em;
+        white-space: nowrap;
+        box-shadow: 0 4px 12px rgba(46, 29, 16, 0.25);
+      }
+
+      .reserve-guide[data-theme='dusk'] .reserve-guide__pill {
+        border-color: #754f38;
+        background: #36251d;
+        color: #f6e4cc;
+      }
+
+      .reserve-guide[data-theme='night'] .reserve-guide__pill {
+        border-color: #465670;
+        background: #1e2634;
+        color: #eef2f7;
+      }
     </style>
   </head>
   <body>
+    <div id="reserve-guide" class="reserve-guide">
+      <div id="reserve-guide-pill" class="reserve-guide__pill"></div>
+    </div>
     <script src="./renderer.js"></script>
   </body>
 </html>

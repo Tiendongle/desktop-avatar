@@ -1,5 +1,14 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { AvatarAPI, AvatarSettings, WindowMetrics } from '../src/rig/types';
+import type { CycleAnchor } from '../src/engine/dayNightCycle';
+import type {
+  AvatarAPI,
+  AvatarSettings,
+  CursorOverlayPoint,
+  ReservePreviewState,
+  ReserveState,
+  SettingsAnchor,
+  WindowMetrics,
+} from '../src/rig/types';
 
 const api: AvatarAPI = {
   setIgnoreMouseEvents: (ignore: boolean) => {
@@ -7,6 +16,9 @@ const api: AvatarAPI = {
   },
   showContextMenu: () => {
     ipcRenderer.send('avatar:show-context-menu');
+  },
+  openSettings: (anchor?: SettingsAnchor) => {
+    ipcRenderer.send('avatar:open-settings', anchor);
   },
   loadRigData: () => ipcRenderer.invoke('avatar:load-rig-data'),
   loadSceneData: (sceneId = 'river-crossing') =>
@@ -36,6 +48,26 @@ const api: AvatarAPI = {
     const listener = (_event: Electron.IpcRendererEvent, x: number) => cb(x);
     ipcRenderer.on('avatar:light-direction', listener);
     return () => ipcRenderer.removeListener('avatar:light-direction', listener);
+  },
+  onReservePreview: (cb: (preview: ReservePreviewState | null) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, preview: ReservePreviewState | null) => cb(preview);
+    ipcRenderer.on('avatar:reserve-preview', listener);
+    return () => ipcRenderer.removeListener('avatar:reserve-preview', listener);
+  },
+  onReserveState: (cb: (state: ReserveState) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: ReserveState) => cb(state);
+    ipcRenderer.on('avatar:reserve-state', listener);
+    return () => ipcRenderer.removeListener('avatar:reserve-state', listener);
+  },
+  onCursorOverlay: (cb: (point: CursorOverlayPoint) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, point: CursorOverlayPoint) => cb(point);
+    ipcRenderer.on('avatar:cursor', listener);
+    return () => ipcRenderer.removeListener('avatar:cursor', listener);
+  },
+  onCycleAnchor: (cb: (anchor: CycleAnchor) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, anchor: CycleAnchor) => cb(anchor);
+    ipcRenderer.on('avatar:cycle-anchor', listener);
+    return () => ipcRenderer.removeListener('avatar:cycle-anchor', listener);
   },
 };
 

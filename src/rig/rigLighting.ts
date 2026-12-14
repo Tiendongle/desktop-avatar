@@ -40,9 +40,10 @@ void main() {
     vec2 bitangent = normalize(handedness * (sceneDy * uvDx.x - sceneDx * uvDy.x));
     vec3 n = texture(uNormal, vUV).rgb * 2.0 - 1.0;
     vec2 normalXY = mat2(tangent, bitangent) * (n.xy * uNormalScale);
-    diffuse.rgb *= lightingFactorForNormal(normalize(vec3(normalXY, n.z)));
+    vec3 lit = lightingFactorForNormal(normalize(vec3(normalXY, n.z)));
+    diffuse.rgb *= mix(vec3(1.0), lit, uRigLightingEnabled);
   }
-  finalColor = vec4(clamp(diffuse.rgb, vec3(0.0), vec3(diffuse.a)), diffuse.a);
+  finalColor = vec4(clamp(diffuse.rgb, vec3(0.0), vec3(diffuse.a)), diffuse.a) * hoverOverflowAlpha();
 }
 `;
 

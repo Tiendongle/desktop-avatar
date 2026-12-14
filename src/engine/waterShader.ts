@@ -18,6 +18,7 @@ uniform float uDistortion;
 uniform float uBankInfluence;
 uniform float uWaveSpacing;
 uniform float uReflection;
+uniform float uOpacity;
 ${lit ? lightingGLSL : ''}
 
 // The V0.18 sampler treats integer positions as texel centers and wraps both neighbors.
@@ -85,7 +86,7 @@ void main(void) {
   }` : ''}
 
   // Premultiplied alpha output for PixiJS v8 WebGL pipeline
-  finalColor = vec4(rgb * alpha, alpha);
+  finalColor = vec4(rgb * alpha, alpha) * (uOpacity${lit ? ' * hoverOverflowAlpha()' : ''});
 }
 `;
 
@@ -100,15 +101,19 @@ export class WaterSurface {
     uBankInfluence: { value: number; type: 'f32' };
     uWaveSpacing: { value: number; type: 'f32' };
     uReflection: { value: number; type: 'f32' };
+    uOpacity: { value: number; type: 'f32' };
   }>;
 
   private clock = 0;
+  private motionClock = 0;
+  private motionSpeed: number;
   private animated: boolean;
 
   constructor(def: WaterRegionDef, waterBitmap: ImageBitmap, maskBitmap: ImageBitmap,
     material?: ReturnType<typeof materialResources>) {
     this.def = def;
     this.animated = def.animated;
+    this.motionSpeed = def.animated ? 1 : 0;
 
     const waterSource = new PIXI.BufferImageSource({
       resource: WaterSurface.readPixels(waterBitmap, 0, 0, waterBitmap.width, waterBitmap.height),
@@ -130,6 +135,7 @@ export class WaterSurface {
       uBankInfluence: { value: def.bankInfluence, type: 'f32' },
       uWaveSpacing: { value: def.waveSpacing, type: 'f32' },
       uReflection: { value: def.reflectionIntensity, type: 'f32' },
+      uOpacity: { value: 1, type: 'f32' },
     });
 
     const shader = PIXI.Shader.from({
@@ -199,16 +205,30 @@ export class WaterSurface {
   }
 
   public update(dt: number, paused: boolean): void {
+    const targetSpeed = this.animated ? 1 : 0;
+    const speedDiff = targetSpeed - this.motionSpeed;
+    this.motionSpeed = Math.abs(speedDiff) <= 0.004
+      ? targetSpeed
+      : this.motionSpeed + speedDiff * (1 - Math.exp(-Math.max(0, dt) * 10));
+
     if (!paused) {
-      this.clock += Math.min(dt, 0.05) * this.def.currentSpeed;
+      const step = Math.min(dt, 0.05) * this.def.currentSpeed;
+      this.clock += step;
+      this.motionClock += step * this.motionSpeed;
     }
     this.uniforms.uniforms.uWaveTime = this.clock;
-    this.uniforms.uniforms.uMotionTime = this.animated ? this.clock : 0;
+    this.uniforms.uniforms.uMotionTime = this.motionClock;
   }
 
-  public setAnimated(animated: boolean): void {
+  public setAnimated(animated: boolean, immediate = false): void {
     this.animated = animated;
-    this.uniforms.uniforms.uMotionTime = animated ? this.clock : 0;
+    if (immediate) {
+      this.motionSpeed = animated ? 1 : 0;
+    }
+  }
+
+  public setOpacity(opacity: number): void {
+    this.uniforms.uniforms.uOpacity = Math.max(0, Math.min(1, opacity));
   }
 
   public setReflectionIntensity(intensity: number): void {

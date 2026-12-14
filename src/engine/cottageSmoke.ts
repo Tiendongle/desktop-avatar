@@ -1,5 +1,5 @@
 import * as PIXI from 'pixi.js';
-import { placeSceneQuad, sceneQuad, sceneVertex, type SceneLighting } from './sceneLighting';
+import { hoverOverflowGLSL, placeSceneQuad, sceneQuad, sceneVertex, type SceneLighting } from './sceneLighting';
 import { ChimneySmoke, defaults, makeSmokeTextures } from './vendor/cottage-smoke.mjs';
 
 // The simulation uses the handoff's 512-pixel cottage texture space. The field has
@@ -9,10 +9,12 @@ const field = { width: 640, height: 500, originX: 320, originY: 390 };
 const smokeFragment = `#version 300 es
 precision highp float;
 in vec2 vUV;
+in vec2 vScene;
 uniform highp sampler2D uDensity;
 uniform vec3 uDirection, uSmokeTone;
-uniform float uRelief, uSmokeLightAmount;
+uniform float uRelief, uSmokeLightAmount, uSmokeOpacity, uEnvAlpha;
 out vec4 finalColor;
+${hoverOverflowGLSL}
 
 const vec2 fieldSize = vec2(${field.width}.0, ${field.height}.0);
 const vec2 origin = vec2(${field.originX}.0, ${field.originY}.0);
@@ -48,7 +50,7 @@ void main() {
   vec3 warm = vec3(249.0, 244.0, 230.0);
   vec3 rgb = (base + (cool - base) * shadow + (warm - base) * highlight) / 255.0;
   rgb *= mix(vec3(1.0), uSmokeTone * (0.88 + 0.24 * (1.0 - upstream)), amount);
-  finalColor = vec4(min(rgb, vec3(1.0)) * density, density);
+  finalColor = vec4(min(rgb, vec3(1.0)) * density, density) * (uSmokeOpacity * uEnvAlpha * hoverOverflowAlpha());
 }
 `;
 
@@ -66,18 +68,30 @@ export class CottageSmoke {
   });
   private readonly density = PIXI.RenderTexture.create({ width: field.width, height: field.height, resolution: 0.5 });
   private readonly geometry = sceneQuad(0, 0, 1, 1);
+  private readonly smokeUniforms: PIXI.UniformGroup<{
+    uSmokeLightAmount: { value: number; type: 'f32' };
+    uSmokeOpacity: { value: number; type: 'f32' };
+  }>;
   private dirty = true;
 
   constructor(lighting: SceneLighting, amount: number) {
+    this.smokeUniforms = new PIXI.UniformGroup({
+      uSmokeLightAmount: { value: amount, type: 'f32' },
+      uSmokeOpacity: { value: 1, type: 'f32' },
+    });
     const shader = PIXI.Shader.from({
       gl: { vertex: sceneVertex, fragment: smokeFragment },
       resources: {
         uDensity: this.density.source,
         sceneLighting: lighting.uniforms,
-        smokeUniforms: new PIXI.UniformGroup({ uSmokeLightAmount: { value: amount, type: 'f32' } }),
+        smokeUniforms: this.smokeUniforms,
       },
     });
     this.mesh = new PIXI.Mesh({ geometry: this.geometry, shader });
+  }
+
+  setOpacity(opacity: number): void {
+    this.smokeUniforms.uniforms.uSmokeOpacity = Math.max(0, Math.min(1, opacity));
   }
 
   place(chimneyX: number, chimneyY: number, scale: number): void {

@@ -43973,6 +43973,207 @@ ${parts.join("\n")}
   init_eventemitter3();
   extensions.add(browserExt, webworkerExt);
 
+  // src/engine/dayNightCycle.ts
+  var CYCLE_TRANSITION_STOPS = [
+    60,
+    120,
+    180,
+    300,
+    600,
+    900,
+    1200,
+    1800,
+    2700,
+    3600,
+    5400
+  ];
+  var DEFAULT_CYCLE_TRANSITION_SECONDS = 600;
+  var MIN_CYCLE_TRANSITION_SECONDS = CYCLE_TRANSITION_STOPS[0];
+  var MAX_CYCLE_TRANSITION_SECONDS = CYCLE_TRANSITION_STOPS[CYCLE_TRANSITION_STOPS.length - 1];
+  var KEYFRAMES = {
+    Day: {
+      tint: [1, 1, 1],
+      relief: 0.85,
+      power: 0.08,
+      smokeTone: [1, 1, 0.98],
+      windowPower: 0,
+      windowGain: 1,
+      windowWeights: [1, 0, 0],
+      fireplaceWeight: 0
+    },
+    GoldenHour: {
+      tint: [1, 0.93, 0.84],
+      relief: 0.85,
+      power: 0.2,
+      smokeTone: [1.11, 0.97, 0.82],
+      windowPower: 0.06,
+      windowGain: 1.02,
+      windowWeights: [0.55, 0.45, 0],
+      fireplaceWeight: 0.12
+    },
+    Dusk: {
+      tint: [1, 0.83, 0.68],
+      relief: 0.85,
+      power: 0.4,
+      smokeTone: [1.22, 0.92, 0.65],
+      windowPower: 0.16,
+      windowGain: 1.056,
+      windowWeights: [0, 1, 0],
+      fireplaceWeight: 0.35
+    },
+    BlueHour: {
+      tint: [0.76, 0.75, 0.82],
+      relief: 0.85,
+      power: 0.62,
+      smokeTone: [0.9, 0.84, 0.94],
+      windowPower: 0.33,
+      windowGain: 1.24,
+      windowWeights: [0, 0.45, 0.55],
+      fireplaceWeight: 0.72
+    },
+    Night: {
+      tint: [0.55, 0.68, 0.9],
+      relief: 0.85,
+      power: 0.8,
+      smokeTone: [0.65, 0.79, 1.15],
+      windowPower: 0.48,
+      windowGain: 1.46,
+      windowWeights: [0, 0, 1],
+      fireplaceWeight: 1
+    },
+    PreDawn: {
+      tint: [0.72, 0.76, 0.88],
+      relief: 0.85,
+      power: 0.54,
+      smokeTone: [0.86, 0.85, 0.98],
+      windowPower: 0.28,
+      windowGain: 1.2,
+      windowWeights: [0, 0.4, 0.6],
+      fireplaceWeight: 0.6
+    },
+    Dawn: {
+      tint: [1, 0.88, 0.78],
+      relief: 0.85,
+      power: 0.28,
+      smokeTone: [1.14, 0.94, 0.76],
+      windowPower: 0.1,
+      windowGain: 1.035,
+      windowWeights: [0, 1, 0],
+      fireplaceWeight: 0.2
+    },
+    Morning: {
+      tint: [1, 0.95, 0.9],
+      relief: 0.85,
+      power: 0.15,
+      smokeTone: [1.06, 0.98, 0.89],
+      windowPower: 0.03,
+      windowGain: 1.01,
+      windowWeights: [0.6, 0.4, 0],
+      fireplaceWeight: 0.06
+    }
+  };
+  var STAGE_SEQUENCE = [
+    KEYFRAMES.Day,
+    KEYFRAMES.GoldenHour,
+    KEYFRAMES.Dusk,
+    KEYFRAMES.BlueHour,
+    KEYFRAMES.Night,
+    KEYFRAMES.PreDawn,
+    KEYFRAMES.Dawn,
+    KEYFRAMES.Morning,
+    KEYFRAMES.Day
+  ];
+  function gentleEase01(t) {
+    const c2 = Math.max(0, Math.min(1, t));
+    return 0.5 * c2 + 0.5 * (0.5 - 0.5 * Math.cos(Math.PI * c2));
+  }
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+  function blendKeyframes(a, b, rawT, sunX, phasePreset, phaseLabel) {
+    const t = gentleEase01(rawT);
+    return {
+      tint: [
+        lerp(a.tint[0], b.tint[0], t),
+        lerp(a.tint[1], b.tint[1], t),
+        lerp(a.tint[2], b.tint[2], t)
+      ],
+      relief: lerp(a.relief, b.relief, t),
+      power: lerp(a.power, b.power, t),
+      smokeTone: [
+        lerp(a.smokeTone[0], b.smokeTone[0], t),
+        lerp(a.smokeTone[1], b.smokeTone[1], t),
+        lerp(a.smokeTone[2], b.smokeTone[2], t)
+      ],
+      windowPower: lerp(a.windowPower, b.windowPower, t),
+      windowGain: lerp(a.windowGain, b.windowGain, t),
+      windowDayWeight: lerp(a.windowWeights[0], b.windowWeights[0], t),
+      windowDuskWeight: lerp(a.windowWeights[1], b.windowWeights[1], t),
+      windowNightWeight: lerp(a.windowWeights[2], b.windowWeights[2], t),
+      fireplaceWeight: lerp(a.fireplaceWeight, b.fireplaceWeight, t),
+      phasePreset,
+      phaseLabel,
+      sunX
+    };
+  }
+  function computeTimedStage(anchor, transitionSeconds, nowMs = Date.now()) {
+    const stepMs = Math.max(MIN_CYCLE_TRANSITION_SECONDS, transitionSeconds) * 1e3;
+    const elapsed = Math.max(0, nowMs - anchor.originMs);
+    return ((anchor.originStage + elapsed / stepMs) % 4 + 4) % 4;
+  }
+  function phaseForStage(stage) {
+    if (stage < 0.5 || stage >= 3.5) {
+      return { phasePreset: "Day", phaseLabel: "Day" };
+    }
+    if (stage < 1.5) {
+      return { phasePreset: "Dusk", phaseLabel: "Dusk" };
+    }
+    if (stage < 2.5) {
+      return { phasePreset: "Night", phaseLabel: "Night" };
+    }
+    return { phasePreset: "Dusk", phaseLabel: "Dawn" };
+  }
+  function sampleStage(stage) {
+    const s = (stage % 4 + 4) % 4;
+    const scaled = s * 2;
+    const idx = Math.min(7, Math.floor(scaled));
+    const frac = scaled - idx;
+    const sunX = 0.74 * Math.sin(s * Math.PI / 2 - 0.24);
+    const { phasePreset, phaseLabel } = phaseForStage(s);
+    return blendKeyframes(
+      STAGE_SEQUENCE[idx],
+      STAGE_SEQUENCE[idx + 1],
+      frac,
+      sunX,
+      phasePreset,
+      phaseLabel
+    );
+  }
+  function sampleLocalCycle(date = /* @__PURE__ */ new Date()) {
+    const h = date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600 + date.getMilliseconds() / 36e5;
+    let stage = 2;
+    if (h < 4.5) {
+      stage = 2;
+    } else if (h < 6.25) {
+      stage = 2 + (h - 4.5) / 1.75;
+    } else if (h < 8.5) {
+      stage = 3 + (h - 6.25) / 2.25;
+    } else if (h < 16) {
+      stage = 0;
+    } else if (h < 18.25) {
+      stage = (h - 16) / 2.25;
+    } else if (h < 20.5) {
+      stage = 1 + (h - 18.25) / 2.25;
+    }
+    return sampleStage(stage);
+  }
+  function sampleCycle(followLocal, anchor, transitionSeconds, nowMs = Date.now()) {
+    if (followLocal) {
+      return sampleLocalCycle(new Date(nowMs));
+    }
+    return sampleStage(computeTimedStage(anchor, transitionSeconds, nowMs));
+  }
+
   // src/engine/sceneLighting.ts
   var presets = {
     Off: { tint: [1, 1, 1], power: 0, smokeTone: [1, 1, 0.98], windowPower: 0, windowGain: 1 },
@@ -43981,12 +44182,27 @@ ${parts.join("\n")}
     Night: { tint: [0.55, 0.68, 0.9], power: 0.8, smokeTone: [0.65, 0.79, 1.15], windowPower: 0.48, windowGain: 1.46 }
   };
   var fixedDirection = [-0.7, -0.7, 0.8];
+  var LIGHT_FADE_RATE = 10;
+  var MANUAL_LIGHT_FADE_RATE = 5.5;
+  var CYCLE_LIGHT_FADE_RATE = 1.2;
+  function stepScalar(current, target, rate, dt) {
+    const diff = target - current;
+    if (Math.abs(diff) <= 5e-5) return target;
+    return current + diff * (1 - Math.exp(-Math.max(0, dt) * rate));
+  }
+  function stepVec3(current, target, rate, dt) {
+    current[0] = stepScalar(current[0], target[0], rate, dt);
+    current[1] = stepScalar(current[1], target[1], rate, dt);
+    current[2] = stepScalar(current[2], target[2], rate, dt);
+  }
   var SceneLighting = class {
     uniforms = new UniformGroup({
       uTint: { value: new Float32Array([1, 1, 1]), type: "vec3<f32>" },
       uDirection: { value: new Float32Array(fixedDirection), type: "vec3<f32>" },
       uRelief: { value: 0, type: "f32" },
       uRigLightingEnabled: { value: 1, type: "f32" },
+      uEnvAlpha: { value: 1, type: "f32" },
+      uHoverFade: { value: new Float32Array([0, 0, -1e4, 0]), type: "vec4<f32>" },
       uSceneViewport: { value: new Float32Array([0, 0, 1]), type: "vec3<f32>" },
       // Emitter x, y and radius in canonical scene pixels.
       uEmitter: { value: new Float32Array(3), type: "vec3<f32>" },
@@ -44001,13 +44217,49 @@ ${parts.join("\n")}
       uSmokeTone: { value: new Float32Array(3), type: "vec3<f32>" }
     });
     windowColors;
+    windowRgb = {
+      Day: [1, 1, 1],
+      Dusk: [1, 1, 1],
+      Night: [1, 1, 1]
+    };
     preset = "Off";
-    lanternEnabled = false;
-    cottageVisible = false;
     lightTime = 0;
+    targetTint = [1, 1, 1];
+    targetRelief = 0;
+    targetSmokeTone = [1, 1, 0.98];
+    targetWindowColor = [1, 1, 1];
+    currentPresetPower = 0;
+    targetPresetPower = 0;
+    currentWindowPower = 0;
+    targetWindowPower = 0;
+    currentWindowGain = 1;
+    targetWindowGain = 1;
+    currentLanternStrength = 0;
+    targetLanternStrength = 0;
+    currentRigStrength = 1;
+    targetRigStrength = 1;
+    currentCottageStrength = 0;
+    targetCottageStrength = 0;
+    currentFireplaceWeight = 0;
+    targetFireplaceWeight = 0;
+    hoverTargetStrength = 0;
+    hoverCurrentStrength = 0;
+    cycleEnabled = false;
+    cycleFollowLocal = false;
+    cycleTransitionSeconds = DEFAULT_CYCLE_TRANSITION_SECONDS;
+    cycleAnchor = { originMs: Date.now(), originStage: 0 };
+    targetSunX = fixedDirection[0];
+    gentleBlendRemaining = 0;
+    mouseFollowActive = false;
     constructor(manifest) {
       this.windowColors = manifest.cottage?.windowColors;
-      this.setPreset("Off", false);
+      if (this.windowColors) {
+        for (const key of ["Day", "Dusk", "Night"]) {
+          const rgb = new Color(this.windowColors[key]).toRgbArray();
+          this.windowRgb[key] = [rgb[0], rgb[1], rgb[2]];
+        }
+      }
+      this.setPreset("Off", false, true);
       const layer = manifest.layers.find((layer2) => layer2.localLight);
       if (layer?.localLight) {
         const light = layer.localLight;
@@ -44018,42 +44270,171 @@ ${parts.join("\n")}
         ]);
       }
     }
-    setPreset(preset, lantern) {
+    setPreset(preset, lantern, immediate = false) {
       this.preset = preset;
-      this.lanternEnabled = lantern;
-      const u = this.uniforms.uniforms;
-      u.uTint.set(presets[preset].tint);
-      u.uRelief = preset === "Off" ? 0 : 0.85;
-      u.uSmokeTone.set(presets[preset].smokeTone);
+      this.targetLanternStrength = lantern ? 1 : 0;
+      if (this.cycleEnabled) {
+        if (immediate) {
+          this.currentLanternStrength = this.targetLanternStrength;
+        }
+        this.applyCycleTargets(immediate);
+        return;
+      }
+      const cfg = presets[preset];
+      this.targetTint = [cfg.tint[0], cfg.tint[1], cfg.tint[2]];
+      this.targetRelief = preset === "Off" ? 0 : 0.85;
+      this.targetSmokeTone = [cfg.smokeTone[0], cfg.smokeTone[1], cfg.smokeTone[2]];
+      this.targetPresetPower = cfg.power;
+      this.targetWindowPower = cfg.windowPower;
+      this.targetWindowGain = cfg.windowGain;
+      this.targetFireplaceWeight = preset === "Night" ? 1 : 0;
       if (this.windowColors) {
-        const color = new Color(this.windowColors[preset === "Off" ? "Day" : preset]);
-        color.toRgbArray(u.uWindowColor);
+        const rgb = this.windowRgb[preset === "Off" ? "Day" : preset];
+        this.targetWindowColor = [rgb[0], rgb[1], rgb[2]];
+      }
+      if (immediate) {
+        const u = this.uniforms.uniforms;
+        u.uTint.set(this.targetTint);
+        u.uRelief = this.targetRelief;
+        u.uSmokeTone.set(this.targetSmokeTone);
+        u.uWindowColor.set(this.targetWindowColor);
+        this.currentPresetPower = this.targetPresetPower;
+        this.currentWindowPower = this.targetWindowPower;
+        this.currentWindowGain = this.targetWindowGain;
+        this.currentLanternStrength = this.targetLanternStrength;
+        this.currentFireplaceWeight = this.targetFireplaceWeight;
       }
       this.updateLightLevels();
     }
-    setCottageVisible(visible) {
-      this.cottageVisible = visible;
+    setDayNightCycle(enabled, followLocal, transitionSeconds, anchor, immediate = false) {
+      const modeChanged = this.cycleEnabled !== enabled || this.cycleFollowLocal !== followLocal;
+      this.cycleEnabled = enabled;
+      this.cycleFollowLocal = followLocal;
+      this.cycleTransitionSeconds = transitionSeconds;
+      this.cycleAnchor = { ...anchor };
+      if (immediate) {
+        this.gentleBlendRemaining = 0;
+      } else if (modeChanged) {
+        this.gentleBlendRemaining = 3.5;
+      }
+      if (enabled) {
+        this.applyCycleTargets(immediate);
+      } else {
+        this.setPreset(this.preset, this.targetLanternStrength > 0.5, immediate);
+      }
+    }
+    setMouseFollowActive(active) {
+      this.mouseFollowActive = active;
+    }
+    applyCycleTargets(immediate = false) {
+      const sample = sampleCycle(
+        this.cycleFollowLocal,
+        this.cycleAnchor,
+        this.cycleTransitionSeconds
+      );
+      this.targetTint = sample.tint;
+      this.targetRelief = sample.relief;
+      this.targetSmokeTone = sample.smokeTone;
+      this.targetPresetPower = sample.power;
+      this.targetWindowPower = sample.windowPower;
+      this.targetWindowGain = sample.windowGain;
+      this.targetFireplaceWeight = sample.fireplaceWeight;
+      if (this.windowColors) {
+        this.targetWindowColor = [
+          this.windowRgb.Day[0] * sample.windowDayWeight + this.windowRgb.Dusk[0] * sample.windowDuskWeight + this.windowRgb.Night[0] * sample.windowNightWeight,
+          this.windowRgb.Day[1] * sample.windowDayWeight + this.windowRgb.Dusk[1] * sample.windowDuskWeight + this.windowRgb.Night[1] * sample.windowNightWeight,
+          this.windowRgb.Day[2] * sample.windowDayWeight + this.windowRgb.Dusk[2] * sample.windowDuskWeight + this.windowRgb.Night[2] * sample.windowNightWeight
+        ];
+      }
+      this.targetSunX = sample.sunX;
+      if (!this.mouseFollowActive && immediate) {
+        this.uniforms.uniforms.uDirection[0] = sample.sunX;
+      }
+      if (immediate) {
+        const u = this.uniforms.uniforms;
+        u.uTint.set(this.targetTint);
+        u.uRelief = this.targetRelief;
+        u.uSmokeTone.set(this.targetSmokeTone);
+        u.uWindowColor.set(this.targetWindowColor);
+        this.currentPresetPower = this.targetPresetPower;
+        this.currentWindowPower = this.targetWindowPower;
+        this.currentWindowGain = this.targetWindowGain;
+        this.currentFireplaceWeight = this.targetFireplaceWeight;
+      }
       this.updateLightLevels();
     }
-    update(dt) {
-      this.lightTime += dt;
+    setCottageVisible(visible, immediate = false) {
+      this.targetCottageStrength = visible ? 1 : 0;
+      if (immediate) {
+        this.currentCottageStrength = this.targetCottageStrength;
+      }
       this.updateLightLevels();
+    }
+    setCottageStrength(strength) {
+      const clamped = Math.max(0, Math.min(1, strength));
+      this.currentCottageStrength = clamped;
+      this.targetCottageStrength = clamped;
+      this.updateLightLevels();
+    }
+    setEnvAlpha(alpha) {
+      this.uniforms.uniforms.uEnvAlpha = Math.max(0, Math.min(1, alpha));
+    }
+    update(dt, paused = false) {
+      if (!paused) {
+        this.lightTime += dt;
+      }
+      this.gentleBlendRemaining = Math.max(0, this.gentleBlendRemaining - Math.max(0, dt));
+      const ambientRate = this.cycleEnabled || this.gentleBlendRemaining > 0 ? CYCLE_LIGHT_FADE_RATE : MANUAL_LIGHT_FADE_RATE;
+      const u = this.uniforms.uniforms;
+      if (this.cycleEnabled) {
+        this.applyCycleTargets(false);
+        if (!this.mouseFollowActive) {
+          u.uDirection[0] = stepScalar(u.uDirection[0], this.targetSunX, ambientRate, dt);
+          u.uDirection[1] = stepScalar(u.uDirection[1], fixedDirection[1], ambientRate, dt);
+        }
+      }
+      stepVec3(u.uTint, this.targetTint, ambientRate, dt);
+      u.uRelief = stepScalar(u.uRelief, this.targetRelief, ambientRate, dt);
+      stepVec3(u.uSmokeTone, this.targetSmokeTone, ambientRate, dt);
+      stepVec3(u.uWindowColor, this.targetWindowColor, ambientRate, dt);
+      this.currentPresetPower = stepScalar(this.currentPresetPower, this.targetPresetPower, ambientRate, dt);
+      this.currentWindowPower = stepScalar(this.currentWindowPower, this.targetWindowPower, ambientRate, dt);
+      this.currentWindowGain = stepScalar(this.currentWindowGain, this.targetWindowGain, ambientRate, dt);
+      this.currentLanternStrength = stepScalar(this.currentLanternStrength, this.targetLanternStrength, LIGHT_FADE_RATE, dt);
+      this.currentRigStrength = stepScalar(this.currentRigStrength, this.targetRigStrength, LIGHT_FADE_RATE, dt);
+      this.currentCottageStrength = stepScalar(this.currentCottageStrength, this.targetCottageStrength, LIGHT_FADE_RATE, dt);
+      this.currentFireplaceWeight = stepScalar(this.currentFireplaceWeight, this.targetFireplaceWeight, ambientRate, dt);
+      this.hoverCurrentStrength = stepScalar(this.hoverCurrentStrength, this.hoverTargetStrength, 14, dt);
+      u.uRigLightingEnabled = this.currentRigStrength;
+      u.uHoverFade[3] = this.hoverCurrentStrength;
+      this.updateLightLevels();
+    }
+    setHoverOverflow(enabled, reserveLineY, cursorX, cursorY, cursorInside) {
+      const active = enabled && cursorInside && cursorY < reserveLineY + 64;
+      this.hoverTargetStrength = active ? 1 : 0;
+      const u = this.uniforms.uniforms;
+      u.uHoverFade[2] = reserveLineY;
+      if (active) {
+        u.uHoverFade[0] = cursorX;
+        u.uHoverFade[1] = cursorY;
+      }
     }
     updateLightLevels() {
       const u = this.uniforms.uniforms;
-      const { power, windowPower, windowGain } = presets[this.preset];
+      const power = this.currentPresetPower;
       const t = this.lightTime;
-      if (this.lanternEnabled && power > 0 && u.uEmitter[2] > 0) {
+      if (this.currentLanternStrength > 1e-3 && power > 0 && u.uEmitter[2] > 0) {
         const flicker = 1 + 0.072 * Math.sin(t * 5.9) + 0.051 * Math.sin(t * 9.7 + 0.8) + 0.026 * Math.sin(t * 16.4 + 1.6);
-        u.uLocalPower = power * flicker;
-        u.uLanternEmission = (0.42 + power * 0.58) * flicker;
+        u.uLocalPower = power * flicker * this.currentLanternStrength;
+        u.uLanternEmission = (0.42 + power * 0.58) * flicker * this.currentLanternStrength;
       } else {
         u.uLocalPower = 0;
         u.uLanternEmission = 0;
       }
-      const fireplace = this.cottageVisible && this.preset === "Night" ? 1 + 0.12 * Math.sin(t * 1.35 + 0.4) + 0.045 * Math.sin(t * 2.67 + 1.3) : 1;
-      u.uWindowPower = this.cottageVisible ? windowPower * fireplace : 0;
-      u.uWindowGain = windowGain * fireplace;
+      const rawFlicker = 0.12 * Math.sin(t * 1.35 + 0.4) + 0.045 * Math.sin(t * 2.67 + 1.3);
+      const fireplace = this.currentCottageStrength > 1e-3 && this.currentFireplaceWeight > 1e-3 ? 1 + rawFlicker * this.currentFireplaceWeight : 1;
+      u.uWindowPower = this.currentWindowPower * fireplace * this.currentCottageStrength;
+      u.uWindowGain = 1 + (this.currentWindowGain * fireplace - 1) * this.currentCottageStrength;
     }
     placeLocalLight(x2, y2) {
       const emitter = this.uniforms.uniforms.uEmitter;
@@ -44075,8 +44456,12 @@ ${parts.join("\n")}
     setViewport({ offsetX, offsetY, scale }) {
       this.uniforms.uniforms.uSceneViewport.set([offsetX, offsetY, 1 / Math.max(1e-4, scale)]);
     }
-    setRigLightingEnabled(enabled) {
-      this.uniforms.uniforms.uRigLightingEnabled = enabled ? 1 : 0;
+    setRigLightingEnabled(enabled, immediate = false) {
+      this.targetRigStrength = enabled ? 1 : 0;
+      if (immediate) {
+        this.currentRigStrength = this.targetRigStrength;
+        this.uniforms.uniforms.uRigLightingEnabled = this.currentRigStrength;
+      }
     }
   };
   function materialResources(material, normal, lighting) {
@@ -44088,18 +44473,34 @@ ${parts.join("\n")}
           material.xyStrength ?? 1,
           (material.xyStrength ?? 1) * material.ySign
         ]), type: "vec2<f32>" },
-        uResponse: { value: material.response, type: "f32" }
+        uResponse: { value: material.response, type: "f32" },
+        uLayerOpacity: { value: 1, type: "f32" }
       })
     };
   }
+  var hoverOverflowGLSL = `
+uniform vec3 uSceneViewport;
+uniform vec4 uHoverFade;
+
+float hoverOverflowAlpha() {
+  if (uHoverFade.w <= 0.001) return 1.0;
+  vec2 screenPos = uSceneViewport.xy + vScene / uSceneViewport.z;
+  float above = smoothstep(uHoverFade.z + 6.0, uHoverFade.z - 12.0, screenPos.y);
+  if (above <= 0.001) return 1.0;
+  float dist = distance(screenPos, uHoverFade.xy);
+  float nearCursor = 1.0 - smoothstep(85.0, 220.0, dist);
+  return 1.0 - above * nearCursor * uHoverFade.w * 0.88;
+}
+`;
   var lightingGLSL = `
 uniform highp sampler2D uNormal;
 uniform vec2 uNormalScale;
-uniform float uResponse, uRelief, uLocalPower;
+uniform float uResponse, uRelief, uLocalPower, uEnvAlpha;
 uniform vec3 uDirection, uTint, uEmitter;
 uniform float uWindowPower;
 uniform vec3 uWindowColor, uWindow1, uWindow2, uWindow3;
 in vec2 vScene;
+${hoverOverflowGLSL}
 
 float lightFalloff(vec3 light) {
   float falloff = max(0.0, 1.0 - distance(vScene, light.xy) / max(light.z, 0.001));
@@ -44170,6 +44571,7 @@ void main() {
         precision highp float;
         in vec2 vUV;
         uniform highp sampler2D uDiffuse;
+        uniform float uLayerOpacity;
         ${extension ? "uniform vec4 uGroundExtension;" : ""}
         ${masks.window ? "uniform highp sampler2D uWindowMask; uniform float uWindowGain;" : ""}
         ${masks.lantern ? "uniform highp sampler2D uLanternMask; uniform float uLanternEmission;" : ""}
@@ -44214,8 +44616,8 @@ void main() {
           vec3 interior = uWindowColor * uWindowGain;
           vec4 backing = vec4(interior * coverage, coverage);
           vec4 litWindow = facade + backing * (1.0 - facade.a);
-          finalColor = vec4(min(litWindow.rgb, vec3(litWindow.a)), litWindow.a);
-          ` : "finalColor = facade;"}
+          finalColor = vec4(min(litWindow.rgb, vec3(litWindow.a)), litWindow.a) * (uEnvAlpha * uLayerOpacity * hoverOverflowAlpha());
+          ` : "finalColor = facade * (uEnvAlpha * uLayerOpacity * hoverOverflowAlpha());"}
         }`
       },
       resources: {
@@ -44462,10 +44864,12 @@ void main() {
   var smokeFragment = `#version 300 es
 precision highp float;
 in vec2 vUV;
+in vec2 vScene;
 uniform highp sampler2D uDensity;
 uniform vec3 uDirection, uSmokeTone;
-uniform float uRelief, uSmokeLightAmount;
+uniform float uRelief, uSmokeLightAmount, uSmokeOpacity, uEnvAlpha;
 out vec4 finalColor;
+${hoverOverflowGLSL}
 
 const vec2 fieldSize = vec2(${field.width}.0, ${field.height}.0);
 const vec2 origin = vec2(${field.originX}.0, ${field.originY}.0);
@@ -44501,7 +44905,7 @@ void main() {
   vec3 warm = vec3(249.0, 244.0, 230.0);
   vec3 rgb = (base + (cool - base) * shadow + (warm - base) * highlight) / 255.0;
   rgb *= mix(vec3(1.0), uSmokeTone * (0.88 + 0.24 * (1.0 - upstream)), amount);
-  finalColor = vec4(min(rgb, vec3(1.0)) * density, density);
+  finalColor = vec4(min(rgb, vec3(1.0)) * density, density) * (uSmokeOpacity * uEnvAlpha * hoverOverflowAlpha());
 }
 `;
   var CottageSmoke = class {
@@ -44518,17 +44922,25 @@ void main() {
     });
     density = RenderTexture.create({ width: field.width, height: field.height, resolution: 0.5 });
     geometry = sceneQuad(0, 0, 1, 1);
+    smokeUniforms;
     dirty = true;
     constructor(lighting, amount) {
+      this.smokeUniforms = new UniformGroup({
+        uSmokeLightAmount: { value: amount, type: "f32" },
+        uSmokeOpacity: { value: 1, type: "f32" }
+      });
       const shader = Shader.from({
         gl: { vertex: sceneVertex, fragment: smokeFragment },
         resources: {
           uDensity: this.density.source,
           sceneLighting: lighting.uniforms,
-          smokeUniforms: new UniformGroup({ uSmokeLightAmount: { value: amount, type: "f32" } })
+          smokeUniforms: this.smokeUniforms
         }
       });
       this.mesh = new Mesh({ geometry: this.geometry, shader });
+    }
+    setOpacity(opacity) {
+      this.smokeUniforms.uniforms.uSmokeOpacity = Math.max(0, Math.min(1, opacity));
     }
     place(chimneyX, chimneyY, scale) {
       placeSceneQuad(
@@ -44596,6 +45008,28 @@ void main() {
 
   // src/engine/cottage.ts
   var edgeMargin = 8;
+  var HIT_MASK_SIZE = 96;
+  function buildAlphaMask(bitmap) {
+    if (typeof document === "undefined") return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = HIT_MASK_SIZE;
+    canvas.height = HIT_MASK_SIZE;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.clearRect(0, 0, HIT_MASK_SIZE, HIT_MASK_SIZE);
+    ctx.drawImage(bitmap, 0, 0, HIT_MASK_SIZE, HIT_MASK_SIZE);
+    const pixels = ctx.getImageData(0, 0, HIT_MASK_SIZE, HIT_MASK_SIZE).data;
+    const data = new Uint8Array(HIT_MASK_SIZE * HIT_MASK_SIZE);
+    for (let i = 0; i < data.length; i++) {
+      data[i] = pixels[i * 4 + 3];
+    }
+    return { width: HIT_MASK_SIZE, height: HIT_MASK_SIZE, data };
+  }
+  function stepAlpha(current, target, rate, dt) {
+    const diff = target - current;
+    if (Math.abs(diff) <= 4e-3) return target;
+    return current + diff * (1 - Math.exp(-Math.max(0, dt) * rate));
+  }
   var Cottage = class {
     constructor(def, lighting, terrain, sceneWidth, bitmaps, loadMaterial) {
       this.def = def;
@@ -44627,53 +45061,139 @@ void main() {
           { window: textureFor(mask).source }
         );
         this.facades.set(season, facade);
+        this.seasonAlphas.set(season, season === this.season ? 1 : 0);
+        const alphaMask = buildAlphaMask(diffuse);
+        if (alphaMask) {
+          this.alphaMasks.set(season, alphaMask);
+        }
         this.container.addChild(facade);
       }
-      this.setAppearance(this.season, true, true);
+      this.setAppearance(this.season, true, true, true);
     }
     container = new Container();
     smoke;
     facades = /* @__PURE__ */ new Map();
+    alphaMasks = /* @__PURE__ */ new Map();
+    seasonAlphas = /* @__PURE__ */ new Map();
     season = "summer";
-    showSmoke = true;
+    targetVisible = true;
+    cottageAlpha = 1;
+    targetSmoke = true;
+    smokeAlpha = 1;
+    smokeNeedsReset = false;
     height = 0;
     groundExtension = 0;
-    setAppearance(season, visible, showSmoke) {
+    placedBounds = null;
+    setAppearance(season, visible, showSmoke, immediate = false) {
       const seasonChanged = season !== this.season;
-      if (seasonChanged || showSmoke !== this.showSmoke || visible !== this.container.visible) {
-        this.smoke.reset();
-      }
       this.season = season;
-      this.showSmoke = showSmoke;
-      this.container.visible = visible;
-      this.smoke.mesh.visible = showSmoke;
-      for (const [key, facade] of this.facades) facade.visible = key === season;
-      this.lighting.setCottageVisible(visible);
-      if (seasonChanged && this.height > 0) this.place(this.height);
+      this.targetVisible = visible;
+      this.targetSmoke = showSmoke;
+      if (seasonChanged) {
+        const activeFacade = this.facades.get(season);
+        if (activeFacade) {
+          this.container.setChildIndex(activeFacade, this.container.children.length - 1);
+        }
+      }
+      if (immediate) {
+        this.cottageAlpha = visible ? 1 : 0;
+        this.smokeAlpha = showSmoke ? 1 : 0;
+        for (const key of cottageSeasons) {
+          this.seasonAlphas.set(key, key === season ? 1 : 0);
+        }
+        if (!visible || !showSmoke) {
+          this.smoke.reset();
+          this.smokeNeedsReset = false;
+        }
+      }
+      if (seasonChanged && this.height > 0) {
+        this.place(this.height);
+      }
+      this.applyVisualAlphas();
     }
     place(requestedHeight, groundExtension = this.groundExtension) {
       this.height = requestedHeight;
       this.groundExtension = groundExtension;
-      const variant = this.def.seasons[this.season];
-      const facade = this.facades.get(this.season);
-      const aspect = facade.texture.width / facade.texture.height;
-      const width = Math.min(requestedHeight * aspect, this.sceneWidth - 2 * edgeMargin);
-      const height = width / aspect;
-      const anchorOffsetX = width * variant.groundAnchor[0];
-      const groundX = this.def.groundX + groundExtension * (this.def.extensionOffset ?? 0);
       const left = edgeMargin - groundExtension;
       const right = this.sceneWidth + groundExtension - edgeMargin;
-      const x2 = Math.max(left, Math.min(groundX - anchorOffsetX, right - width));
-      const y2 = this.terrain.sampleCanonicalY(x2 + anchorOffsetX) - height * variant.groundAnchor[1];
-      placeSceneQuad(facade.geometry, x2, y2, width, height);
-      this.lighting.placeWindows(variant.windows, x2, y2, width, height);
-      this.smoke.place(x2 + width * variant.chimneyUV[0], y2 + height * variant.chimneyUV[1], width / 512);
+      const groundX = this.def.groundX + groundExtension * (this.def.extensionOffset ?? 0);
+      for (const key of cottageSeasons) {
+        const variant = this.def.seasons[key];
+        const facade = this.facades.get(key);
+        const aspect = facade.texture.width / facade.texture.height;
+        const width = Math.min(requestedHeight * aspect, this.sceneWidth - 2 * edgeMargin);
+        const height = width / aspect;
+        const anchorOffsetX = width * variant.groundAnchor[0];
+        const x2 = Math.max(left, Math.min(groundX - anchorOffsetX, right - width));
+        const y2 = this.terrain.sampleCanonicalY(x2 + anchorOffsetX) - height * variant.groundAnchor[1];
+        placeSceneQuad(facade.geometry, x2, y2, width, height);
+        if (key === this.season) {
+          this.placedBounds = { x: x2, y: y2, width, height };
+          this.lighting.placeWindows(variant.windows, x2, y2, width, height);
+          this.smoke.place(x2 + width * variant.chimneyUV[0], y2 + height * variant.chimneyUV[1], width / 512);
+        }
+      }
     }
-    update(dt) {
-      if (this.container.visible && this.showSmoke) this.smoke.update(dt);
+    hitTest(screenX, screenY, viewport) {
+      if (!this.targetVisible || this.cottageAlpha < 0.25 || !this.placedBounds || viewport.scale <= 0) return false;
+      const cx = (screenX - viewport.offsetX) / viewport.scale;
+      const cy = (screenY - viewport.offsetY) / viewport.scale;
+      const { x: x2, y: y2, width, height } = this.placedBounds;
+      if (cx < x2 || cx > x2 + width || cy < y2 || cy > y2 + height) return false;
+      const mask = this.alphaMasks.get(this.season);
+      if (!mask) return true;
+      const u = Math.min(mask.width - 1, Math.max(0, Math.floor((cx - x2) / width * mask.width)));
+      const v2 = Math.min(mask.height - 1, Math.max(0, Math.floor((cy - y2) / height * mask.height)));
+      return mask.data[v2 * mask.width + u] >= 24;
+    }
+    getScreenBounds(viewport) {
+      if (!this.targetVisible || this.cottageAlpha < 0.25 || !this.placedBounds || viewport.scale <= 0) return null;
+      const { x: x2, y: y2, width, height } = this.placedBounds;
+      return {
+        x: viewport.offsetX + x2 * viewport.scale,
+        y: viewport.offsetY + y2 * viewport.scale,
+        width: width * viewport.scale,
+        height: height * viewport.scale
+      };
+    }
+    update(dt, paused = false) {
+      this.cottageAlpha = stepAlpha(this.cottageAlpha, this.targetVisible ? 1 : 0, 11, dt);
+      this.smokeAlpha = stepAlpha(this.smokeAlpha, this.targetSmoke ? 1 : 0, 10, dt);
+      for (const key of cottageSeasons) {
+        const current = this.seasonAlphas.get(key) ?? 0;
+        const isActive = key === this.season;
+        const next = stepAlpha(current, isActive ? 1 : 0, isActive ? 12 : 5, dt);
+        this.seasonAlphas.set(key, next);
+      }
+      this.applyVisualAlphas();
+      const effSmoke = this.smokeAlpha * this.cottageAlpha;
+      if (effSmoke > 1e-3) {
+        this.smokeNeedsReset = true;
+        if (!paused) {
+          this.smoke.update(dt);
+        }
+      } else if (this.smokeNeedsReset) {
+        this.smoke.reset();
+        this.smokeNeedsReset = false;
+      }
     }
     renderEffects(renderer) {
-      if (this.container.visible) this.smoke.render(renderer);
+      if (this.container.visible && this.smoke.mesh.visible) {
+        this.smoke.render(renderer);
+      }
+    }
+    applyVisualAlphas() {
+      this.container.visible = this.cottageAlpha > 1e-3;
+      for (const [key, facade] of this.facades) {
+        const alpha = (this.seasonAlphas.get(key) ?? 0) * this.cottageAlpha;
+        facade.visible = alpha > 1e-3;
+        const uniforms = facade.shader.resources.materialUniforms.uniforms;
+        uniforms.uLayerOpacity = alpha;
+      }
+      this.lighting.setCottageStrength(this.cottageAlpha);
+      const effSmoke = this.smokeAlpha * this.cottageAlpha;
+      this.smoke.setOpacity(effSmoke);
+      this.smoke.mesh.visible = effSmoke > 1e-3;
     }
   };
 
@@ -44779,6 +45299,7 @@ uniform float uDistortion;
 uniform float uBankInfluence;
 uniform float uWaveSpacing;
 uniform float uReflection;
+uniform float uOpacity;
 ${lit ? lightingGLSL : ""}
 
 // The V0.18 sampler treats integer positions as texel centers and wraps both neighbors.
@@ -44846,7 +45367,7 @@ void main(void) {
   }` : ""}
 
   // Premultiplied alpha output for PixiJS v8 WebGL pipeline
-  finalColor = vec4(rgb * alpha, alpha);
+  finalColor = vec4(rgb * alpha, alpha) * (uOpacity${lit ? " * hoverOverflowAlpha()" : ""});
 }
 `;
   var WaterSurface = class _WaterSurface {
@@ -44854,10 +45375,13 @@ void main(void) {
     def;
     uniforms;
     clock = 0;
+    motionClock = 0;
+    motionSpeed;
     animated;
     constructor(def, waterBitmap, maskBitmap, material) {
       this.def = def;
       this.animated = def.animated;
+      this.motionSpeed = def.animated ? 1 : 0;
       const waterSource = new BufferImageSource({
         resource: _WaterSurface.readPixels(waterBitmap, 0, 0, waterBitmap.width, waterBitmap.height),
         width: waterBitmap.width,
@@ -44875,7 +45399,8 @@ void main(void) {
         uDistortion: { value: def.distortion, type: "f32" },
         uBankInfluence: { value: def.bankInfluence, type: "f32" },
         uWaveSpacing: { value: def.waveSpacing, type: "f32" },
-        uReflection: { value: def.reflectionIntensity, type: "f32" }
+        uReflection: { value: def.reflectionIntensity, type: "f32" },
+        uOpacity: { value: 1, type: "f32" }
       });
       const shader = Shader.from({
         gl: {
@@ -44936,15 +45461,25 @@ void main(void) {
       });
     }
     update(dt, paused) {
+      const targetSpeed = this.animated ? 1 : 0;
+      const speedDiff = targetSpeed - this.motionSpeed;
+      this.motionSpeed = Math.abs(speedDiff) <= 4e-3 ? targetSpeed : this.motionSpeed + speedDiff * (1 - Math.exp(-Math.max(0, dt) * 10));
       if (!paused) {
-        this.clock += Math.min(dt, 0.05) * this.def.currentSpeed;
+        const step = Math.min(dt, 0.05) * this.def.currentSpeed;
+        this.clock += step;
+        this.motionClock += step * this.motionSpeed;
       }
       this.uniforms.uniforms.uWaveTime = this.clock;
-      this.uniforms.uniforms.uMotionTime = this.animated ? this.clock : 0;
+      this.uniforms.uniforms.uMotionTime = this.motionClock;
     }
-    setAnimated(animated) {
+    setAnimated(animated, immediate = false) {
       this.animated = animated;
-      this.uniforms.uniforms.uMotionTime = animated ? this.clock : 0;
+      if (immediate) {
+        this.motionSpeed = animated ? 1 : 0;
+      }
+    }
+    setOpacity(opacity) {
+      this.uniforms.uniforms.uOpacity = Math.max(0, Math.min(1, opacity));
     }
     setReflectionIntensity(intensity) {
       this.uniforms.uniforms.uReflection = intensity;
@@ -44968,13 +45503,14 @@ void main(void) {
     return bitmap;
   }
   var SceneRenderer = class _SceneRenderer {
-    constructor(manifest, terrain, backItems, frontItems, waterSurfaces, lighting, cottage, lantern, groundLayers, meadowLayers, variantLayers) {
+    constructor(manifest, terrain, backItems, frontItems, waterSurfaces, lighting, cottage, lantern, groundLayers, meadowLayers, variantLayers, unlitDisplays) {
       this.lighting = lighting;
       this.cottage = cottage;
       this.lantern = lantern;
       this.groundLayers = groundLayers;
       this.meadowLayers = meadowLayers;
       this.variantLayers = variantLayers;
+      this.unlitDisplays = unlitDisplays;
       this.manifest = manifest;
       this.terrain = terrain;
       this.waterSurfaces = waterSurfaces;
@@ -45003,6 +45539,7 @@ void main(void) {
     waterSurfaces = [];
     debugGraphics = new Graphics();
     environmentVisible = true;
+    envAlpha = 1;
     groundExtensionWidth = 0;
     viewport = {
       offsetX: 0,
@@ -45055,6 +45592,7 @@ void main(void) {
       const groundLayers = [];
       const meadowLayers = [];
       const variantLayers = [];
+      const unlitDisplays = [];
       for (const waterDef of manifest.waterRegions) {
         const waterBitmap = bitmaps.get(waterDef.texturePath);
         const maskBitmap = bitmaps.get(waterDef.maskPath);
@@ -45153,6 +45691,7 @@ void main(void) {
           const sprite = new Sprite(texture);
           sprite.position.set(layerDef.offsetX ?? 0, layerDef.offsetY ?? 0);
           sprite.setSize(layerDef.width ?? texture.width, layerDef.height ?? texture.height);
+          unlitDisplays.push(sprite);
           display = sprite;
         }
         const target = layerDef.plane === "foreground" ? frontItems : backItems;
@@ -45183,7 +45722,8 @@ void main(void) {
         lantern,
         groundLayers,
         meadowLayers,
-        variantLayers
+        variantLayers,
+        unlitDisplays
       );
     }
     resize(canvasWidth, canvasHeight, fernHeight, pixelRatio = 1) {
@@ -45260,45 +45800,85 @@ void main(void) {
       );
     }
     update(dt, paused) {
-      if (!this.environmentVisible) return;
-      for (const water of this.waterSurfaces) {
-        water.update(dt, paused);
+      const targetEnv = this.environmentVisible ? 1 : 0;
+      const diff = targetEnv - this.envAlpha;
+      if (Math.abs(diff) <= 4e-3) {
+        this.envAlpha = targetEnv;
+      } else {
+        this.envAlpha += diff * (1 - Math.exp(-Math.max(0, dt) * 12));
       }
-      if (!paused) {
-        this.lighting.update(dt);
-        this.cottage?.update(dt);
+      this.applyEnvAlpha();
+      this.lighting.update(dt, paused);
+      this.cottage?.update(dt, paused);
+      if (this.envAlpha > 1e-3) {
+        for (const water of this.waterSurfaces) {
+          water.update(dt, paused);
+        }
       }
     }
     renderEffects(renderer) {
-      if (this.environmentVisible) this.cottage?.renderEffects(renderer);
+      if (this.envAlpha > 1e-3) this.cottage?.renderEffects(renderer);
     }
-    setCottage(season, visible, smoke) {
-      this.cottage?.setAppearance(season, visible, smoke);
+    setCottage(season, visible, smoke, immediate = false) {
+      this.cottage?.setAppearance(season, visible, smoke, immediate);
     }
-    setEnvironmentVisible(visible) {
+    setEnvironmentVisible(visible, immediate = false) {
       this.environmentVisible = visible;
-      this.lighting.setRigLightingEnabled(visible);
+      this.lighting.setRigLightingEnabled(visible, immediate);
+      if (immediate) {
+        this.envAlpha = visible ? 1 : 0;
+        this.applyEnvAlpha();
+        if (!visible) {
+          this.debugGraphics.clear();
+        } else if (this.debugContainer.visible) {
+          this.terrain.drawDebugGuide(this.debugGraphics);
+        }
+        return;
+      }
+      this.backContainer.visible = true;
+      this.frontContainer.visible = true;
+      if (visible && this.debugContainer.visible) {
+        this.terrain.drawDebugGuide(this.debugGraphics);
+      }
+    }
+    applyEnvAlpha() {
+      const visible = this.envAlpha > 1e-3;
       this.backContainer.visible = visible;
       this.frontContainer.visible = visible;
-      if (!visible) {
+      this.lighting.setEnvAlpha(this.envAlpha);
+      for (const water of this.waterSurfaces) {
+        water.setOpacity(this.envAlpha);
+      }
+      for (const item of this.unlitDisplays) {
+        item.alpha = this.envAlpha;
+      }
+      this.debugContainer.alpha = this.envAlpha;
+      if (!visible && !this.environmentVisible) {
         this.debugGraphics.clear();
-      } else if (this.debugContainer.visible) {
-        this.terrain.drawDebugGuide(this.debugGraphics);
       }
     }
     isEnvironmentVisible() {
       return this.environmentVisible;
     }
-    setWaterAnimated(animated) {
+    setWaterAnimated(animated, immediate = false) {
       for (const water of this.waterSurfaces) {
-        water.setAnimated(animated);
+        water.setAnimated(animated, immediate);
       }
     }
-    setLighting(preset, lantern) {
-      this.lighting.setPreset(preset, lantern);
+    setLighting(preset, lantern, immediate = false) {
+      this.lighting.setPreset(preset, lantern, immediate);
+    }
+    setDayNightCycle(enabled, followLocal, transitionSeconds, anchor, immediate = false) {
+      this.lighting.setDayNightCycle(enabled, followLocal, transitionSeconds, anchor, immediate);
+    }
+    setMouseFollowActive(active) {
+      this.lighting.setMouseFollowActive(active);
     }
     setLightDirection(x2, y2) {
       this.lighting.setDirection(x2, y2);
+    }
+    setHoverOverflow(enabled, reserveLineY, cursorX, cursorY, cursorInside) {
+      this.lighting.setHoverOverflow(enabled, reserveLineY, cursorX, cursorY, cursorInside);
     }
     putLanternDown(screenX) {
       if (!this.lantern?.carried) return;
@@ -45315,7 +45895,7 @@ void main(void) {
       }
     }
     hitTestWalkable(clientX, clientY) {
-      if (!this.environmentVisible) return false;
+      if (!this.environmentVisible || this.envAlpha < 0.25) return false;
       const { minX, maxX } = this.terrain.getWalkBounds();
       const edgePad = 32 * this.viewport.scale;
       if (clientX < minX - edgePad || clientX > maxX + edgePad) {
@@ -45323,6 +45903,14 @@ void main(void) {
       }
       const surfaceY = this.terrain.getSurfaceY(clientX);
       return clientY >= surfaceY - 24 * this.viewport.scale && clientY <= this.viewport.height;
+    }
+    hitTestCottage(clientX, clientY) {
+      if (!this.environmentVisible || this.envAlpha < 0.25 || !this.cottage) return false;
+      return this.cottage.hitTest(clientX, clientY, this.viewport);
+    }
+    getCottageScreenBounds() {
+      if (!this.environmentVisible || this.envAlpha < 0.25 || !this.cottage) return null;
+      return this.cottage.getScreenBounds(this.viewport);
     }
   };
 
@@ -45410,9 +45998,10 @@ void main() {
     vec2 bitangent = normalize(handedness * (sceneDy * uvDx.x - sceneDx * uvDy.x));
     vec3 n = texture(uNormal, vUV).rgb * 2.0 - 1.0;
     vec2 normalXY = mat2(tangent, bitangent) * (n.xy * uNormalScale);
-    diffuse.rgb *= lightingFactorForNormal(normalize(vec3(normalXY, n.z)));
+    vec3 lit = lightingFactorForNormal(normalize(vec3(normalXY, n.z)));
+    diffuse.rgb *= mix(vec3(1.0), lit, uRigLightingEnabled);
   }
-  finalColor = vec4(clamp(diffuse.rgb, vec3(0.0), vec3(diffuse.a)), diffuse.a);
+  finalColor = vec4(clamp(diffuse.rgb, vec3(0.0), vec3(diffuse.a)), diffuse.a) * hoverOverflowAlpha();
 }
 `;
   function litRigMesh(geometry, texture, normal, lighting) {
@@ -45816,7 +46405,7 @@ void main() {
     [0.78, 0.89, 0.49, 1.43],
     [1, 1, 0.55, 1.48]
   ];
-  function lerp(a, b, t) {
+  function lerp2(a, b, t) {
     return a + (b - a) * t;
   }
   function smoothstep2(t) {
@@ -45844,16 +46433,16 @@ void main() {
     const span = Math.max(1e-6, b[0] - a[0]);
     const u = smoothstep2((clamped - a[0]) / span);
     return [
-      lerp(a[1], b[1], u),
-      lerp(a[2], b[2], u),
-      lerp(a[3], b[3], u)
+      lerp2(a[1], b[1], u),
+      lerp2(a[2], b[2], u),
+      lerp2(a[3], b[3], u)
     ];
   }
   function sampleWalkFoot(phaseRad) {
     const twoPi = Math.PI * 2;
     const p2 = (phaseRad % twoPi + twoPi) % twoPi / twoPi;
     if (p2 < STANCE_RATIO) {
-      const x3 = lerp(STRIDE_HALF_RIG, -STRIDE_HALF_RIG, p2 / STANCE_RATIO);
+      const x3 = lerp2(STRIDE_HALF_RIG, -STRIDE_HALF_RIG, p2 / STANCE_RATIO);
       let bootWorldDeg2 = 0;
       if (p2 < 0.13) {
         bootWorldDeg2 = -18 * (1 - smoothstep2(p2 / 0.13));
@@ -45864,9 +46453,9 @@ void main() {
     }
     const u = (p2 - STANCE_RATIO) / SWING_RATIO;
     const hermiteOffset = 2 * STRIDE_HALF_RIG * SWING_RATIO / STANCE_RATIO * u * (1 - u) * (1 - 2 * u);
-    const x2 = lerp(-STRIDE_HALF_RIG, STRIDE_HALF_RIG, smoothstep2(u)) - hermiteOffset;
+    const x2 = lerp2(-STRIDE_HALF_RIG, STRIDE_HALF_RIG, smoothstep2(u)) - hermiteOffset;
     const lift = LIFT_HEIGHT_RIG * Math.pow(Math.sin(Math.PI * u), 2);
-    const bootWorldDeg = lerp(24, -18, smoothstep2(u));
+    const bootWorldDeg = lerp2(24, -18, smoothstep2(u));
     return { x: x2, lift, bootWorldDeg };
   }
   var WalkController = class {
@@ -45979,13 +46568,13 @@ void main() {
       const mid = (minX + maxX) * 0.5;
       let nextX;
       if (this.x < minX + span * 0.25) {
-        nextX = lerp(Math.min(maxX, this.x + minTravel), maxX, Math.random());
+        nextX = lerp2(Math.min(maxX, this.x + minTravel), maxX, Math.random());
       } else if (this.x > maxX - span * 0.25) {
-        nextX = lerp(minX, Math.max(minX, this.x - minTravel), Math.random());
+        nextX = lerp2(minX, Math.max(minX, this.x - minTravel), Math.random());
       } else if (Math.random() < 0.65) {
-        nextX = this.x < mid ? lerp(Math.min(maxX, this.x + minTravel), maxX, Math.random()) : lerp(minX, Math.max(minX, this.x - minTravel), Math.random());
+        nextX = this.x < mid ? lerp2(Math.min(maxX, this.x + minTravel), maxX, Math.random()) : lerp2(minX, Math.max(minX, this.x - minTravel), Math.random());
       } else {
-        const candidate = lerp(minX, maxX, Math.random());
+        const candidate = lerp2(minX, maxX, Math.random());
         if (Math.abs(candidate - this.x) < minTravel) {
           nextX = candidate >= this.x ? clamp2(this.x + minTravel, minX, maxX) : clamp2(this.x - minTravel, minX, maxX);
         } else {
@@ -46088,7 +46677,7 @@ void main() {
       const stopRampPx = Math.max(24, 56 * (this.displayHeight / 180));
       const bounds = this.terrain.getWalkBounds();
       const prevX = this.x;
-      this.scarfWaveClock += safeDt * lerp(2.2, 6.8, this.walkBlend);
+      this.scarfWaveClock += safeDt * lerp2(2.2, 6.8, this.walkBlend);
       if (this.state === "walking") {
         if (this.paused) {
           this.state = "idle";
@@ -46098,7 +46687,7 @@ void main() {
           this.setFacingDirection(dir);
           const walkGoal = remaining < stopRampPx ? clamp2(remaining / stopRampPx, 0, 1) : 1;
           this.walkBlend = approach(this.walkBlend, walkGoal, 0.55, safeDt);
-          const cadenceFactor = lerp(0.55, 1, this.walkBlend);
+          const cadenceFactor = lerp2(0.55, 1, this.walkBlend);
           const deltaCycles = walkSpeedPx * cadenceFactor / (cycleDistRig * this.rigScale) * safeDt;
           const desiredMovePx = deltaCycles * cycleDistRig * this.walkBlend * this.rigScale;
           if (remaining <= 0.6 || remaining < 10 && this.walkBlend < 0.04) {
@@ -46119,7 +46708,7 @@ void main() {
       } else if (this.state === "idle" || this.state === "inspecting") {
         this.walkBlend = approach(this.walkBlend, 0, 0.55, safeDt);
         if (this.walkBlend > 0.01) {
-          const cadenceFactor = lerp(0.55, 1, this.walkBlend);
+          const cadenceFactor = lerp2(0.55, 1, this.walkBlend);
           const deltaCycles = walkSpeedPx * cadenceFactor / (cycleDistRig * this.rigScale) * safeDt;
           const desiredMovePx = deltaCycles * cycleDistRig * this.walkBlend * this.rigScale;
           const nextX = clamp2(
@@ -46197,7 +46786,7 @@ void main() {
       } else {
         this.visualFacing = this.facing;
       }
-      this.turnImpulseX = lerp(this.turnImpulseX, 0, Math.min(1, safeDt * 8));
+      this.turnImpulseX = lerp2(this.turnImpulseX, 0, Math.min(1, safeDt * 8));
       const rawAccelX = (this.vx - this.prevVx) / Math.max(safeDt, 8e-3);
       const rawAccelY = (this.vy - this.prevVy) / Math.max(safeDt, 8e-3);
       this.prevVx = this.vx;
@@ -46224,7 +46813,7 @@ void main() {
       const resolveGroundedFoot = (phaseRad, anchorIdx, idleFootRigX) => {
         const p2 = (phaseRad % twoPi + twoPi) % twoPi / twoPi;
         const walkSample = sampleWalkFoot(phaseRad);
-        let footRigX = lerp(idleFootRigX, walkSample.x, this.walkBlend);
+        let footRigX = lerp2(idleFootRigX, walkSample.x, this.walkBlend);
         let footScreenX = this.x + this.facing * footRigX * this.rigScale;
         if (this.walkBlend < 0.15 || this.airborneBlend > 0.1) {
           this.footAnchors[anchorIdx] = null;
@@ -46234,7 +46823,7 @@ void main() {
           }
           const weight = smoothstep2((this.walkBlend - 0.15) / 0.65);
           const lockedX = this.footAnchors[anchorIdx];
-          footScreenX = lerp(footScreenX, lockedX, weight);
+          footScreenX = lerp2(footScreenX, lockedX, weight);
           footRigX = clamp2(
             (footScreenX - this.x) / (this.facing * this.rigScale),
             -STRIDE_HALF_RIG * 1.45,
@@ -46274,12 +46863,12 @@ void main() {
       const frontAirY = restAnkleY + 18;
       const backAirX = 34 + swingLag - dangle;
       const backAirY = restAnkleY + 12;
-      const frontTargetX = lerp(frontGroundX, frontAirX, this.airborneBlend);
-      const frontTargetY = lerp(frontGroundY, frontAirY, this.airborneBlend);
-      const frontBootDeg = lerp(frontGroundBootDeg, 18, this.airborneBlend);
-      const backTargetX = lerp(backGroundX, backAirX, this.airborneBlend);
-      const backTargetY = lerp(backGroundY, backAirY, this.airborneBlend);
-      const backBootDeg = lerp(backGroundBootDeg, 14, this.airborneBlend);
+      const frontTargetX = lerp2(frontGroundX, frontAirX, this.airborneBlend);
+      const frontTargetY = lerp2(frontGroundY, frontAirY, this.airborneBlend);
+      const frontBootDeg = lerp2(frontGroundBootDeg, 18, this.airborneBlend);
+      const backTargetX = lerp2(backGroundX, backAirX, this.airborneBlend);
+      const backTargetY = lerp2(backGroundY, backAirY, this.airborneBlend);
+      const backBootDeg = lerp2(backGroundBootDeg, 14, this.airborneBlend);
       const breath = Math.sin(this.idleTime * 2.2);
       const weightShift = Math.sin(this.idleTime * 0.9);
       const walkPelvisBob = 10 * Math.cos(2 * this.phase - 0.63);
@@ -46288,19 +46877,19 @@ void main() {
       const inspectActive = this.inspectBlend * (1 - this.airborneBlend);
       const [crouchFrac, inspectLeanRad, inspectArmBendRad] = sampleInspectPose(inspectActive);
       pelvis.localX += weightShift * 4.5 * (1 - this.walkBlend) * (1 - crouchFrac) + INSPECT_BACK_RIG * crouchFrac;
-      const desiredPelvisY = pelvis.localY + lerp(idlePelvisBob, walkPelvisBob, this.walkBlend) * (1 - crouchFrac) + INSPECT_DROP_RIG * crouchFrac + squashY;
+      const desiredPelvisY = pelvis.localY + lerp2(idlePelvisBob, walkPelvisBob, this.walkBlend) * (1 - crouchFrac) + INSPECT_DROP_RIG * crouchFrac + squashY;
       const frontDx = frontGroundX - (pelvis.localX + frontThigh.def.x);
       const backDx = backGroundX - (pelvis.localX + backThigh.def.x);
       const frontCeil = frontGroundY - frontThigh.def.y - Math.sqrt(Math.max(0, MAX_LEG_REACH_RIG * MAX_LEG_REACH_RIG - frontDx * frontDx));
       const backCeil = backGroundY - backThigh.def.y - Math.sqrt(Math.max(0, MAX_LEG_REACH_RIG * MAX_LEG_REACH_RIG - backDx * backDx));
       const ceiling = softMax(frontCeil, backCeil, SOFTMAX_K_RIG);
       const groundedPelvisY = softMax(desiredPelvisY, ceiling, SOFTMAX_K_RIG);
-      pelvis.localY = lerp(groundedPelvisY, desiredPelvisY, this.airborneBlend);
+      pelvis.localY = lerp2(groundedPelvisY, desiredPelvisY, this.airborneBlend);
       const hipCompression = Math.max(0, pelvis.localY - pelvis.def.y);
       const inspectLeanDeg = inspectLeanRad * RAD_TO_DEG3 * 0.85;
       const walkTorsoDeg = 1.8 + Math.sin(this.phase * 2 - 0.5) * 0.8;
-      torso.localRotDeg += lerp(breath * 1.1 - weightShift * 0.9, walkTorsoDeg, this.walkBlend) * (1 - crouchFrac) + inspectLeanDeg;
-      head.localRotDeg += lerp(
+      torso.localRotDeg += lerp2(breath * 1.1 - weightShift * 0.9, walkTorsoDeg, this.walkBlend) * (1 - crouchFrac) + inspectLeanDeg;
+      head.localRotDeg += lerp2(
         Math.sin(this.idleTime * 0.7) * 2.8,
         -1.2 - hipCompression * 0.015 + Math.sin(this.idleTime * 4.2) * 1.8,
         this.walkBlend
@@ -46333,10 +46922,10 @@ void main() {
       for (const cfg of armConfigs) {
         const walkUpperDeg = (cfg.isBack ? -2 : 2) + (cfg.isBack ? 29 : 27) * Math.cos(cfg.t);
         const idleUpperDeg = (cfg.isBack ? -10 : -4) + 3 * Math.sin(this.idleTime * 2 + (cfg.isBack ? 1 : 0));
-        const baseUpperDeg = lerp(idleUpperDeg, walkUpperDeg, this.walkBlend);
+        const baseUpperDeg = lerp2(idleUpperDeg, walkUpperDeg, this.walkBlend);
         const walkForearmDeg = -(10 + 44 * (0.5 - 0.5 * Math.cos(cfg.t - 0.6)));
         const idleForearmDeg = -16;
-        const baseForearmDeg = lerp(idleForearmDeg, walkForearmDeg, this.walkBlend);
+        const baseForearmDeg = lerp2(idleForearmDeg, walkForearmDeg, this.walkBlend);
         const inspectUpperDeg = -(0.12 + crouchFrac * 0.27 + (cfg.isBack ? -0.08 : 0.04)) * RAD_TO_DEG3;
         const inspectForearmDeg = -(inspectArmBendRad * 0.72) * RAD_TO_DEG3;
         let upperWorldDeg = blendAngleDeg(baseUpperDeg, inspectUpperDeg, inspectActive);
@@ -46372,7 +46961,7 @@ void main() {
       const dragLag = clamp2(-this.vx * this.facing / 35, -24, 24) * this.airborneBlend;
       this.rig.updateScarfWave(
         this.scarfWaveClock,
-        lerp(9, 24, this.walkBlend) + this.airborneBlend * 12,
+        lerp2(9, 24, this.walkBlend) + this.airborneBlend * 12,
         ambientWind + slipstream + dragLag
       );
       const groundGapRig = Math.max(0, (surfaceAtBodyX - this.y) / this.rigScale);
@@ -46425,7 +47014,7 @@ void main() {
   }
   function captureWalkStrip(app, rig, controller, sceneRenderer, flatTerrain, debugGraphics) {
     const dt = 1 / 60;
-    sceneRenderer.setEnvironmentVisible(false);
+    sceneRenderer.setEnvironmentVisible(false, true);
     sceneRenderer.setDebugVisible(false);
     controller.setTerrain(flatTerrain);
     controller.setDisplayHeight(180);
@@ -46530,8 +47119,8 @@ void main() {
     const vp = sceneRenderer.getViewport();
     const canonicalToScreenX = (cx) => vp.offsetX + cx * vp.scale;
     const stripPx = sceneRenderer.manifest.canonicalSize.height * vp.scale;
-    sceneRenderer.setEnvironmentVisible(true);
-    sceneRenderer.setWaterAnimated(true);
+    sceneRenderer.setEnvironmentVisible(true, true);
+    sceneRenderer.setWaterAnimated(true, true);
     sceneRenderer.setDebugVisible(false);
     debugGraphics.visible = false;
     controller.setTerrain(sceneRenderer.terrain);
@@ -46660,6 +47249,33 @@ void main() {
     app.stage.addChild(sceneRenderer.root);
     let currentSettings = { ...initialState.settings };
     let currentMetrics = { ...initialState.metrics };
+    let currentReserveState = { ...initialState.reserveState };
+    let currentCycleAnchor = { ...initialState.cycleAnchor };
+    let currentReservePreview = null;
+    let lastCursor = { x: 0, y: 0, inside: false };
+    let pointerDown = false;
+    const reserveGuideEl = document.getElementById("reserve-guide");
+    const reserveGuidePillEl = document.getElementById("reserve-guide-pill");
+    const syncHoverOverflow = () => {
+      const enabled = !isCapture && currentReserveState.active && currentSettings.fadeOverflowOnHover && !pointerDown;
+      const effectiveReservedHeight = currentReservePreview?.active ? currentReservePreview.height : currentReserveState.reservedHeight;
+      const reserveLineY = currentMetrics.height - effectiveReservedHeight;
+      sceneRenderer.setHoverOverflow(enabled, reserveLineY, lastCursor.x, lastCursor.y, lastCursor.inside);
+    };
+    const syncReserveGuide = () => {
+      if (!reserveGuideEl || !reserveGuidePillEl) return;
+      if (!currentReservePreview || !currentReservePreview.active) {
+        reserveGuideEl.classList.remove("is-visible");
+        return;
+      }
+      const theme = currentSettings.lightingPreset === "Night" ? "night" : currentSettings.lightingPreset === "Dusk" ? "dusk" : "day";
+      reserveGuideEl.dataset.theme = theme;
+      reserveGuideEl.style.height = `${Math.max(1, Math.round(currentReservePreview.height))}px`;
+      const modeTag = currentReservePreview.isAuto ? "Auto \xB7 " : "";
+      const offTag = currentReservePreview.enabled ? "" : " (Reserve Off)";
+      reserveGuidePillEl.textContent = `Reserved screen edge \xB7 ${modeTag}${Math.round(currentReservePreview.height)} px${offTag}`;
+      reserveGuideEl.classList.add("is-visible");
+    };
     const lantern = sceneRenderer.lantern;
     let lanternPickupRequested = false;
     const lanternReach = () => Math.max(16, currentSettings.displayHeight * 0.28);
@@ -46699,7 +47315,7 @@ void main() {
       );
       controller.setMetrics(currentMetrics.width, currentMetrics.height);
     };
-    const applySettings = (next) => {
+    const applySettings = (next, immediate = false) => {
       const prevEnv = currentSettings.showEnvironment;
       const wasPaused = currentSettings.paused;
       currentSettings = { ...next };
@@ -46709,17 +47325,27 @@ void main() {
         lanternPickupRequested = false;
         if (lantern?.carried) setLanternDown();
       }
-      sceneRenderer.setEnvironmentVisible(next.showEnvironment);
-      sceneRenderer.setWaterAnimated(next.animatedWater);
-      sceneRenderer.setLighting(next.lightingPreset, next.lanternLight);
-      sceneRenderer.setCottage(next.cottageSeason, next.cottageVisible, next.chimneySmoke);
-      if (!next.lightFollowsMouse) sceneRenderer.setLightDirection();
+      sceneRenderer.setEnvironmentVisible(next.showEnvironment, immediate);
+      sceneRenderer.setWaterAnimated(next.animatedWater, immediate);
+      sceneRenderer.setMouseFollowActive(next.lightFollowsMouse);
+      sceneRenderer.setLighting(next.lightingPreset, next.lanternLight, immediate);
+      sceneRenderer.setDayNightCycle(
+        !isCapture && next.dayNightCycle,
+        next.dayNightFollowLocal,
+        next.dayNightTransitionSeconds,
+        currentCycleAnchor,
+        immediate
+      );
+      sceneRenderer.setCottage(next.cottageSeason, next.cottageVisible, next.chimneySmoke, immediate);
+      if (!next.lightFollowsMouse && !next.dayNightCycle) sceneRenderer.setLightDirection();
       if (prevEnv !== next.showEnvironment) {
         controller.setTerrain(next.showEnvironment ? sceneRenderer.terrain : flatTerrain);
       }
       debugGraphics.visible = next.debugSkeleton;
       sceneRenderer.setDebugVisible(next.debugSkeleton);
       syncTerrainLayout();
+      syncReserveGuide();
+      syncHoverOverflow();
       if (wasPaused && !next.paused && lanternPickupRequested) walkToLantern();
     };
     const applyMetrics = (metrics) => {
@@ -46728,10 +47354,11 @@ void main() {
       }
       currentMetrics = { ...metrics };
       syncTerrainLayout();
+      syncHoverOverflow();
       if (lanternPickupRequested) walkToLantern();
     };
     syncTerrainLayout();
-    applySettings(initialState.settings);
+    applySettings(initialState.settings, true);
     if (initialState.captureMode === "walk") {
       captureWalkStrip(app, rig, controller, sceneRenderer, flatTerrain, debugGraphics);
       return;
@@ -46740,10 +47367,32 @@ void main() {
       captureSceneShowcase(app, rig, controller, sceneRenderer, debugGraphics);
       return;
     }
-    window.avatarAPI.onSettingsChange(applySettings);
+    window.avatarAPI.onSettingsChange((next) => applySettings(next));
     window.avatarAPI.onWindowMetrics(applyMetrics);
     window.avatarAPI.onLightDirection((x2) => {
       if (currentSettings.lightFollowsMouse) sceneRenderer.setLightDirection(x2);
+    });
+    window.avatarAPI.onReservePreview((preview) => {
+      currentReservePreview = preview;
+      syncReserveGuide();
+      syncHoverOverflow();
+    });
+    window.avatarAPI.onReserveState((state) => {
+      currentReserveState = state;
+      syncHoverOverflow();
+    });
+    window.avatarAPI.onCursorOverlay((point) => {
+      lastCursor = point;
+      syncHoverOverflow();
+    });
+    window.avatarAPI.onCycleAnchor((anchor) => {
+      currentCycleAnchor = anchor;
+      sceneRenderer.setDayNightCycle(
+        currentSettings.dayNightCycle,
+        currentSettings.dayNightFollowLocal,
+        currentSettings.dayNightTransitionSeconds,
+        currentCycleAnchor
+      );
     });
     let isIgnoringMouse = true;
     window.avatarAPI.setIgnoreMouseEvents(true);
@@ -46753,18 +47402,28 @@ void main() {
       window.avatarAPI.setIgnoreMouseEvents(ignore);
     };
     const testInteractiveHit = (clientX, clientY) => {
+      if (currentReserveState.active && currentSettings.fadeOverflowOnHover && clientY < currentMetrics.height - currentReserveState.reservedHeight) {
+        return null;
+      }
       if (currentSettings.showEnvironment && lantern?.hitTest(clientX, clientY)) {
         return "lantern";
       }
       if (rig.hitTest(clientX, clientY)) {
         return "avatar";
       }
+      if (currentSettings.showEnvironment && currentSettings.cottageVisible && sceneRenderer.hitTestCottage(clientX, clientY)) {
+        return "cottage";
+      }
       if (currentSettings.showEnvironment && currentSettings.clickGroundToWalk && sceneRenderer.hitTestWalkable(clientX, clientY)) {
         return "ground";
       }
       return null;
     };
-    let pointerDown = false;
+    const cursorForHit = (hitKind) => {
+      if (hitKind === "avatar") return "grab";
+      if (hitKind === "lantern" || hitKind === "ground") return "pointer";
+      return "default";
+    };
     let dragged = false;
     let downX = 0;
     let downY = 0;
@@ -46786,17 +47445,31 @@ void main() {
         return;
       }
       const hitKind = testInteractiveHit(e2.clientX, e2.clientY);
-      document.body.style.cursor = hitKind === "avatar" ? "grab" : hitKind ? "pointer" : "default";
+      document.body.style.cursor = cursorForHit(hitKind);
       setMouseIgnored(hitKind === null);
     });
     window.addEventListener("pointerdown", (e2) => {
       const hitKind = testInteractiveHit(e2.clientX, e2.clientY);
       if (!hitKind) return;
       if (e2.button === 2) {
+        if (hitKind === "cottage") {
+          const bounds = sceneRenderer.getCottageScreenBounds();
+          const x2 = bounds ? Math.round(window.screenX + bounds.x + bounds.width * 0.5) : Math.round(e2.screenX);
+          const y2 = bounds ? Math.round(window.screenY + bounds.y) : Math.round(e2.screenY);
+          window.avatarAPI.openSettings({ x: x2, y: y2, fromCottage: true });
+          return;
+        }
         window.avatarAPI.showContextMenu();
         return;
       }
       if (e2.button === 0) {
+        if (hitKind === "cottage") {
+          lanternPickupRequested = false;
+          if (currentSettings.clickGroundToWalk && sceneRenderer.hitTestWalkable(e2.clientX, e2.clientY)) {
+            controller.setWalkDestination(e2.clientX);
+          }
+          return;
+        }
         if (hitKind === "lantern" && lantern) {
           if (lantern.carried) {
             setLanternDown();
@@ -46816,11 +47489,13 @@ void main() {
         downX = e2.clientX;
         downY = e2.clientY;
         setMouseIgnored(false);
+        syncHoverOverflow();
       }
     });
     const finishPointer = (e2) => {
       if (!pointerDown) return;
       pointerDown = false;
+      syncHoverOverflow();
       if (dragged) {
         dragged = false;
         controller.endDrag();
@@ -46829,7 +47504,7 @@ void main() {
       }
       if (e2) {
         const hitKind = testInteractiveHit(e2.clientX, e2.clientY);
-        document.body.style.cursor = hitKind === "avatar" ? "grab" : hitKind ? "pointer" : "default";
+        document.body.style.cursor = cursorForHit(hitKind);
         setMouseIgnored(hitKind === null);
       } else {
         document.body.style.cursor = "default";
